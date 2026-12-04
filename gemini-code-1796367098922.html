@@ -1,0 +1,3299 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iBorrowMed-PCU — ระบบยืม-คืนอุปกรณ์ทางการแพทย์ รพ.สต.</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        body {
+            font-family: 'Sarabun', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #printArea, #printArea * {
+                visibility: visible;
+            }
+            #printArea {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+            }
+            .no-print {
+                display: none !important;
+            }
+        }
+    </style>
+</head>
+<body x-data="medicalApp()" x-init="initApp()" class="min-h-screen flex flex-col">
+
+    <!-- แจ้งเตือนสถานะ (Notice Toast) -->
+    <div x-show="notice.message"
+         x-transition
+         style="display: none;"
+         class="fixed bottom-5 right-5 z-[60] max-w-md no-print">
+        <div class="px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2.5"
+             :class="notice.type === 'error'
+                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                : 'bg-slate-900 text-white border-slate-700'">
+            <span x-text="notice.type === 'error' ? '⚠️' : 'ℹ️'"></span>
+            <span x-text="notice.message"></span>
+        </div>
+    </div>
+
+    <!-- ส่วนหัวหลักของระบบ -->
+    <header class="bg-[#0f766e] text-white shadow-md no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🏥</span>
+                    <h1 class="text-xl sm:text-2xl font-bold tracking-tight">iBorrowMed-PCU</h1>
+                    <span class="text-xs bg-teal-800/80 border border-teal-500/40 px-2.5 py-0.5 rounded-full font-medium">
+                        Multi-PCU
+                    </span>
+                </div>
+                <p class="text-xs sm:text-sm text-teal-100 mt-0.5">
+                    ระบบยืม-คืนครุภัณฑ์และอุปกรณ์ทางการแพทย์ประจำสถานีอนามัย / รพ.สต.
+                </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <template x-if="currentRole !== 'login'">
+                    <button type="button"
+                            @click="goToLoginScreen()"
+                            class="px-3 py-1.5 rounded-lg bg-teal-800 hover:bg-teal-900 text-white text-xs sm:text-sm font-medium border border-teal-500/40 transition">
+                        🔐 หน้าเข้าสู่ระบบ
+                    </button>
+                </template>
+                <template x-if="currentRole !== 'user'">
+                    <button type="button"
+                            @click="enterCitizenMode()"
+                            class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-medium transition">
+                        👥 โหมดประชาชน
+                    </button>
+                </template>
+                <template x-if="isStaffLoggedIn || isOwnerUnlocked">
+                    <button type="button"
+                            @click="logoutAnySession()"
+                            class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold transition">
+                        ออกจากระบบ
+                    </button>
+                </template>
+            </div>
+        </div>
+    </header>
+
+    <!-- พื้นที่เนื้อหาหลัก -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+        <!-- ================= หน้าเข้าสู่ระบบเจ้าหน้าที่ & เจ้าของระบบ ================= -->
+        <div x-show="currentRole === 'login'" class="max-w-xl mx-auto space-y-6 no-print" style="display: none;">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-5">
+                <div class="border-b pb-4">
+                    <h2 class="text-lg font-bold text-slate-900">🔐 เข้าสู่ระบบเจ้าหน้าที่ประจำหน่วยบริการ</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">เลือกอำเภอ สถานีอนามัย / รพ.สต. และรายชื่อเจ้าหน้าที่เพื่อจัดการคลังอุปกรณ์</p>
+                </div>
+
+                <form @submit.prevent="submitLogin()" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">1. เลือกอำเภอ *</label>
+                        <select x-model="selectedDistrict"
+                                @change="onDistrictChange()"
+                                class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                            <option value="">-- เลือกอำเภอ --</option>
+                            <template x-for="dist in districts" :key="dist">
+                                <option :value="dist" x-text="dist"></option>
+                            </template>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">2. เลือกสถานีอนามัย / รพ.สต. *</label>
+                        <select x-model="selectedPcuId"
+                                @change="onChangePcu()"
+                                class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                            <option value="">-- เลือกสถานีอนามัย / รพ.สต. --</option>
+                            <template x-for="pcu in filteredPcusByDistrict" :key="pcu.id">
+                                <option :value="pcu.id" x-text="`${pcu.name} (${pcu.code})`"></option>
+                            </template>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">3. เลือกรายชื่อเจ้าหน้าที่ *</label>
+                        <select x-model="staffName"
+                                class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                            <option value="">-- เลือกรายชื่อเจ้าหน้าที่ --</option>
+                            <template x-for="st in staffs" :key="st.id">
+                                <option :value="st.name" x-text="`${st.name} (${st.position})`"></option>
+                            </template>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">4. รหัสผ่านเจ้าหน้าที่ *</label>
+                        <div class="relative">
+                            <input :type="showPassword ? 'text' : 'password'"
+                                   x-model="password"
+                                   class="w-full px-3.5 py-2.5 pr-16 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none"
+                                   placeholder="กรอกรหัสผ่านเจ้าหน้าที่">
+                            <button type="button"
+                                    @click="showPassword = !showPassword"
+                                    class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-teal-700 hover:text-teal-900">
+                                <span x-text="showPassword ? 'ซ่อน' : 'แสดง'"></span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <p x-show="errorMsg"
+                       x-text="errorMsg"
+                       class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 font-medium"></p>
+
+                    <div class="pt-2 flex flex-col sm:flex-row gap-2.5">
+                        <button type="submit"
+                                class="flex-1 py-2.5 px-4 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold transition">
+                            เข้าสู่ระบบเจ้าหน้าที่
+                        </button>
+                        <button type="button"
+                                @click="enterCitizenMode()"
+                                class="py-2.5 px-4 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-sm font-semibold transition">
+                            ดูคลังสำหรับประชาชน
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- กล่องเข้าสู่ระบบเจ้าของระบบ -->
+            <div class="bg-amber-50/70 rounded-2xl border border-amber-200 p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h3 class="text-sm font-bold text-amber-950">🛡️ สำหรับเจ้าของระบบ (System Owner)</h3>
+                        <p class="text-xs text-amber-800">เข้าถึงภาพรวมทุกหน่วยบริการ จัดการอำเภอ และเพิ่ม/แก้ไข/ลบ รพ.สต.</p>
+                    </div>
+                    <button type="button"
+                            @click="goToOwnerLoginScreen()"
+                            class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition">
+                        ไปที่หน้าเจ้าของระบบ
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= หน้าล็อกอินเจ้าของระบบ ================= -->
+        <div x-show="currentRole === 'ownerLogin'" class="max-w-md mx-auto bg-white rounded-2xl shadow-sm border border-amber-200 p-6 space-y-4 no-print" style="display: none;">
+            <div class="border-b pb-3">
+                <h2 class="text-lg font-bold text-slate-900">🛡️ เข้าสู่ระบบเจ้าของระบบ</h2>
+                <p class="text-xs text-slate-500 mt-0.5">กรอกรหัสผ่านเจ้าของระบบเพื่อจัดการทุก รพ.สต. และอำเภอ</p>
+            </div>
+
+            <form @submit.prevent="submitOwnerLogin()" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">รหัสผ่านเจ้าของระบบ *</label>
+                    <input type="password"
+                           x-model="ownerLoginPassInput"
+                           required
+                           class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                           placeholder="กรอกรหัสผ่านเจ้าของระบบ">
+                </div>
+
+                <p x-show="ownerLoginErrorMsg"
+                   x-text="ownerLoginErrorMsg"
+                   class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2 font-medium"></p>
+
+                <div class="flex justify-between items-center gap-2 pt-2">
+                    <button type="button"
+                            @click="goToLoginScreen()"
+                            class="px-4 py-2 rounded-xl border text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                        กลับ
+                    </button>
+                    <button type="submit"
+                            class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition">
+                        ยืนยันเข้าสู่ระบบ
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- ================= 1B. ศูนย์รวมข้อมูลทุก รพ.สต. (เฉพาะเจ้าของระบบ) ================= -->
+        <div x-show="currentRole === 'ownerPortal'" class="space-y-6 no-print" style="display: none;">
+            <!-- ส่วนหัวหน้าเจ้าของระบบ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-amber-200 p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">
+                        <span>🛡️</span>
+                        <span>โหมดเจ้าของระบบ</span>
+                        <span x-text="isOwnerUnlocked ? '• ปลดล็อกแล้ว' : '• รอการยืนยัน'"></span>
+                    </div>
+                    <h2 class="text-xl font-bold text-slate-900">จัดการสถานีอนามัย / รพ.สต. ทั้งระบบ</h2>
+                    <p class="text-xs text-slate-500">ตรวจสอบสถานะคลังอุปกรณ์ เจ้าหน้าที่ รายการยืม-คืน และจัดการอำเภอแยกตามหน่วยบริการ</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <button type="button"
+                            @click="openOwnerModal(() => openAddPcuModal())"
+                            class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap transition">
+                        + เพิ่ม รพ.สต. ใหม่
+                    </button>
+                    <button type="button"
+                            @click="openChangeOwnerPasswordModal()"
+                            class="px-3.5 py-2 rounded-lg bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 text-xs sm:text-sm font-semibold whitespace-nowrap transition">
+                        🔑 เปลี่ยนรหัสผ่าน
+                    </button>
+                    <button type="button"
+                            @click="logoutAnySession()"
+                            class="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold whitespace-nowrap transition">
+                        ออกจากระบบ
+                    </button>
+                </div>
+            </div>
+
+            <!-- แถบสรุปยอดรวมด้านบนหน้าเจ้าของระบบ -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-1">
+                    <div class="text-xs font-medium text-slate-500">หน่วยบริการที่แสดง</div>
+                    <div class="text-2xl font-bold text-slate-900" x-text="`${ownerSummaryStats.pcuCount} แห่ง`"></div>
+                    <div class="text-[11px] text-slate-400" x-text="`จากทั้งหมด ${pcuList.length} แห่งในระบบ`"></div>
+                </div>
+
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-1">
+                    <div class="text-xs font-medium text-slate-500">ครุภัณฑ์พร้อมใช้ / ทั้งหมด</div>
+                    <div class="text-2xl font-bold text-teal-700" x-text="`${ownerSummaryStats.availableUnits}/${ownerSummaryStats.totalUnits} ชิ้น`"></div>
+                    <div class="text-[11px] text-slate-400" x-text="`รวม ${ownerSummaryStats.equipmentTypes} รายการอุปกรณ์`"></div>
+                </div>
+
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-1">
+                    <div class="text-xs font-medium text-slate-500">รายการกำลังยืม</div>
+                    <div class="text-2xl font-bold text-sky-700" x-text="`${ownerSummaryStats.activeBorrows} รายการ`"></div>
+                    <div class="text-[11px] text-slate-400">สถานะกำลังใช้งานอยู่</div>
+                </div>
+
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-1">
+                    <div class="text-xs font-medium text-slate-500">รออนุมัติ / คำขอทั้งหมด</div>
+                    <div class="text-2xl font-bold text-amber-700" x-text="`${ownerSummaryStats.pendingApprovals} รออนุมัติ`"></div>
+                    <div class="text-[11px] text-slate-400" x-text="`คำขอยืม-คืนทั้งหมด ${ownerSummaryStats.totalTransactions} รายการ`"></div>
+                </div>
+            </div>
+
+            <!-- แถบค้นหาและตัวกรองอำเภอ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+                <div class="flex flex-col sm:flex-row gap-3 flex-1">
+                    <input type="text"
+                           x-model="ownerSearchQuery"
+                           placeholder="ค้นหาชื่อ รพ.สต. หรือรหัสหน่วยบริการ..."
+                           class="w-full sm:w-72 px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none">
+
+                    <select x-model="ownerSelectedDistrict"
+                            class="w-full sm:w-56 px-3.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none">
+                        <option value="all">ทุกอำเภอ</option>
+                        <template x-for="dist in districts" :key="dist">
+                            <option :value="dist" x-text="dist"></option>
+                        </template>
+                        <option value="__UNASSIGNED__">ไม่ระบุอำเภอ</option>
+                    </select>
+                </div>
+
+                <div class="flex items-center justify-between sm:justify-end gap-3 text-xs text-slate-600">
+                    <span x-text="`พบ ${filteredOwnerPcus.length} หน่วยบริการ`"></span>
+                    <button type="button"
+                            x-show="ownerSearchQuery || ownerSelectedDistrict !== 'all'"
+                            @click="ownerSearchQuery = ''; ownerSelectedDistrict = 'all'"
+                            class="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">
+                        ล้างตัวกรอง
+                    </button>
+                </div>
+            </div>
+
+            <!-- การ์ดรายการ รพ.สต. -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                <template x-for="pcuInfo in filteredOwnerPcus" :key="pcuInfo.id">
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-200/90 p-5 flex flex-col justify-between space-y-4">
+                        <div class="space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-mono text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-semibold" x-text="pcuInfo.code"></span>
+                                <span class="text-[11px] px-2 py-0.5 rounded-full font-semibold"
+                                      :class="pcuInfo.isDuplicate ? 'bg-rose-50 text-rose-700 border border-rose-200' : (pcuInfo.isCustom ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-teal-50 text-teal-700 border border-teal-200')"
+                                      x-text="pcuInfo.isDuplicate ? 'พบรายการซ้ำ' : (pcuInfo.isCustom ? 'หน่วยบริการที่เพิ่มใหม่' : 'หน่วยบริการในระบบ')"></span>
+                            </div>
+                            <h3 class="text-lg font-bold text-slate-900" x-text="pcuInfo.name"></h3>
+                            <div class="text-xs text-sky-800 bg-sky-50 border border-sky-200/70 px-2.5 py-1 rounded-md inline-block font-medium" x-text="`📍 ${getPcuDistrict(pcuInfo.id)}`"></div>
+
+                            <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+                                <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+                                    <div class="text-base font-bold text-teal-700" x-text="`${pcuInfo.availableEquipUnits}/${pcuInfo.totalEquipUnits}`"></div>
+                                    <div class="text-[11px] text-slate-500">ว่าง/ทั้งหมด</div>
+                                </div>
+                                <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+                                    <div class="text-base font-bold text-sky-700" x-text="pcuInfo.activeBorrows"></div>
+                                    <div class="text-[11px] text-slate-500">กำลังยืม</div>
+                                </div>
+                                <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+                                    <div class="text-base font-bold text-amber-700" x-text="pcuInfo.pendingApprovals"></div>
+                                    <div class="text-[11px] text-slate-500">รออนุมัติ</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="pt-3 border-t border-slate-100 space-y-1.5">
+                            <div class="flex flex-wrap gap-1.5">
+                                <button type="button"
+                                        @click="openOwnerModal(() => ownerSelectAndManagePcu(pcuInfo.id, 'staff'))"
+                                        class="flex-1 bg-[#0f766e] hover:bg-[#115e59] text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition">
+                                    🛠️ หน้าเจ้าหน้าที่ รพ.สต.
+                                </button>
+                                <button type="button"
+                                        @click="openOwnerModal(() => ownerSelectAndManagePcu(pcuInfo.id, 'user'))"
+                                        class="flex-1 bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition">
+                                    👥 หน้าประชาชน
+                                </button>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button type="button"
+                                        @click="openOwnerModal(() => openEditPcuModal(pcuInfo))"
+                                        class="flex-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition">
+                                    <span x-text="isOwnerUnlocked ? '✏️ แก้ไข รพ.สต.' : '🔒 อนุมัติแก้ไข'"></span>
+                                </button>
+                                <button type="button"
+                                        x-show="pcuInfo.canDelete"
+                                        @click="openOwnerModal(() => deleteCurrentCustomPcu(pcuInfo.id))"
+                                        class="bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition">
+                                    <span x-text="isOwnerUnlocked ? '🗑️ ลบหน่วยบริการ' : '🔒 ลบหน่วยบริการ'"></span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+
+                <div x-show="filteredOwnerPcus.length === 0" class="col-span-full bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-400">
+                    ไม่พบสถานีอนามัย / รพ.สต. ที่ตรงกับเงื่อนไขการค้นหาหรือตัวกรองอำเภอ
+                </div>
+            </div>
+
+            <!-- ส่วนจัดการรายชื่ออำเภอและกำหนดอำเภอให้แต่ละ รพ.สต. -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- คอลัมน์ซ้าย: เพิ่ม / แก้ไข / ลบอำเภอ -->
+                <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+                    <div class="border-b pb-3">
+                        <h3 class="text-base font-bold text-slate-900">🗺️ จัดการรายชื่ออำเภอ</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">เพิ่ม แก้ไข หรือลบอำเภอสำหรับจัดกลุ่ม รพ.สต.</p>
+                    </div>
+
+                    <form @submit.prevent="addDistrict()" class="flex gap-2">
+                        <input type="text"
+                               x-model="newDistrictName"
+                               placeholder="เช่น อำเภอบ้านบึง"
+                               class="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none">
+                        <button type="submit"
+                                class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold whitespace-nowrap transition">
+                            + เพิ่มอำเภอ
+                        </button>
+                    </form>
+
+                    <div class="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                        <template x-for="(dist, idx) in districts" :key="dist + '-' + idx">
+                            <div class="py-2.5 flex items-center justify-between gap-2">
+                                <template x-if="editingDistrictIndex === idx">
+                                    <div class="flex items-center gap-2 flex-1">
+                                        <input type="text"
+                                               x-model="editingDistrictName"
+                                               @keydown.enter.prevent="saveEditDistrict(idx)"
+                                               class="flex-1 px-2.5 py-1.5 border border-amber-400 rounded-lg text-sm focus:outline-none">
+                                        <button type="button"
+                                                @click="saveEditDistrict(idx)"
+                                                class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
+                                            บันทึก
+                                        </button>
+                                        <button type="button"
+                                                @click="editingDistrictIndex = null; editingDistrictName = ''"
+                                                class="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-medium">
+                                            ยกเลิก
+                                        </button>
+                                    </div>
+                                </template>
+
+                                <template x-if="editingDistrictIndex !== idx">
+                                    <div class="flex items-center justify-between gap-2 w-full">
+                                        <span class="text-sm font-medium text-slate-800" x-text="dist"></span>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <button type="button"
+                                                    @click="startEditDistrict(idx)"
+                                                    class="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium">
+                                                แก้ไข
+                                            </button>
+                                            <button type="button"
+                                                    @click="deleteDistrict(idx)"
+                                                    class="px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium">
+                                                ลบ
+                                            </button>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                        <div x-show="districts.length === 0" class="py-4 text-center text-xs text-slate-400">
+                            ยังไม่มีรายชื่ออำเภอในระบบ
+                        </div>
+                    </div>
+                </div>
+
+                <!-- คอลัมน์ขวา: กำหนดอำเภอให้แต่ละ รพ.สต. -->
+                <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+                    <div class="border-b pb-3">
+                        <h3 class="text-base font-bold text-slate-900">🏥 กำหนดอำเภอให้แต่ละสถานีอนามัย / รพ.สต.</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">เลือกอำเภอสังกัดของหน่วยบริการเพื่อใช้กรองในหน้าล็อกอินและหน้าประชาชน</p>
+                    </div>
+
+                    <div class="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                        <template x-for="pcu in filteredOwnerPcus" :key="pcu.id">
+                            <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                    <div class="text-sm font-semibold text-slate-900" x-text="pcu.name"></div>
+                                    <div class="text-xs text-slate-500 font-mono" x-text="pcu.code"></div>
+                                </div>
+
+                                <select :value="districtMap[pcu.id] || ''"
+                                        @change="assignPcuDistrict(pcu.id, $event.target.value)"
+                                        class="w-full sm:w-52 px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none">
+                                    <option value="">ไม่ระบุอำเภอ</option>
+                                    <template x-for="dist in districts" :key="dist">
+                                        <option :value="dist" x-text="dist"></option>
+                                    </template>
+                                </select>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= หน้าประชาชน (CITIZEN VIEW) ================= -->
+        <div x-show="currentRole === 'user'" class="space-y-6 no-print" style="display: none;">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <div class="text-xs font-semibold text-teal-700 uppercase">คลังอุปกรณ์สำหรับประชาชน</div>
+                    <h2 class="text-xl font-bold text-slate-900" x-text="currentPcu ? currentPcu.name : 'หน่วยบริการ'"></h2>
+                    <p class="text-xs text-slate-500" x-text="`อำเภอ: ${currentPcu ? getPcuDistrict(currentPcu.id) : '-'}`"></p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <select x-model="selectedPcuId"
+                            @change="onChangePcu()"
+                            class="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                        <template x-for="p in pcuList" :key="p.id">
+                            <option :value="p.id" x-text="`${p.name} (${p.code})`"></option>
+                        </template>
+                    </select>
+                    <button type="button"
+                            @click="openBorrowModal(null)"
+                            class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold transition">
+                        + กรอกคำขอยืมอุปกรณ์
+                    </button>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
+                <input type="text"
+                       x-model="searchQuery"
+                       placeholder="ค้นหาชื่ออุปกรณ์ รหัส หรือผู้บริจาค..."
+                       class="flex-1 px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                <select x-model="selectedCategory"
+                        class="px-3.5 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                    <option value="all">ทุกหมวดหมู่</option>
+                    <template x-for="cat in categories" :key="cat">
+                        <option :value="cat" x-text="cat"></option>
+                    </template>
+                </select>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                <template x-for="item in filteredEquipments" :key="item.id">
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col justify-between space-y-4">
+                        <div class="space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs font-mono bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-semibold" x-text="item.code"></span>
+                                <span class="text-xs px-2.5 py-0.5 rounded-full font-semibold"
+                                      :class="item.available > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'"
+                                      x-text="item.available > 0 ? `ว่าง ${item.available}/${item.total} ชิ้น` : 'ไม่ว่าง'"></span>
+                            </div>
+                            <template x-if="item.image">
+                                <img :src="item.image" :alt="item.name" class="w-full h-36 object-cover rounded-xl border">
+                            </template>
+                            <h3 class="text-base font-bold text-slate-900" x-text="item.name"></h3>
+                            <p class="text-xs text-slate-600" x-text="item.description || 'ไม่มีรายละเอียดเพิ่มเติม'"></p>
+                            <div class="text-xs text-slate-500 space-y-0.5 pt-1">
+                                <div>หมวดหมู่: <span class="font-medium text-slate-700" x-text="item.category"></span></div>
+                                <div x-show="item.donorName">ผู้บริจาค: <span class="font-medium text-slate-700" x-text="item.donorName"></span></div>
+                            </div>
+                        </div>
+
+                        <button type="button"
+                                :disabled="item.available <= 0"
+                                @click="openBorrowModal(item)"
+                                class="w-full py-2 px-4 rounded-xl text-sm font-semibold transition"
+                                :class="item.available > 0 ? 'bg-[#0f766e] hover:bg-[#115e59] text-white' : 'bg-slate-100 text-slate-400 cursor-not-allowed'">
+                            <span x-text="item.available > 0 ? 'ขอยืมอุปกรณ์นี้' : 'อุปกรณ์ถูกยืมครบแล้ว'"></span>
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- ================= หน้าเจ้าหน้าที่ (STAFF WORKSPACE) ================= -->
+        <div x-show="currentRole === 'staff'" class="space-y-6 no-print" style="display: none;">
+            <div class="bg-white rounded-2xl shadow-sm border border-teal-200 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div>
+                    <div class="text-xs font-semibold text-teal-700">โหมดเจ้าหน้าที่ประจำหน่วยบริการ</div>
+                    <h2 class="text-xl font-bold text-slate-900" x-text="currentPcu ? `${currentPcu.name} (${currentPcu.code})` : ''"></h2>
+                    <p class="text-xs text-slate-500" x-text="`ผู้ใช้งาน: ${loggedInStaffName || 'ผู้ดูแลระบบ'}`"></p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button"
+                            @click="openAddEquipModal()"
+                            class="px-3.5 py-2 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-xs sm:text-sm font-semibold transition">
+                        + เพิ่มอุปกรณ์
+                    </button>
+                    <button type="button"
+                            @click="showAddStaffModal = true"
+                            class="px-3.5 py-2 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs sm:text-sm font-semibold transition">
+                        + เพิ่มเจ้าหน้าที่
+                    </button>
+                    <button type="button"
+                            @click="openEditMyProfileModal()"
+                            class="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition">
+                        ✏️ แก้ไขข้อมูลของฉัน
+                    </button>
+                    <button type="button"
+                            @click="openChangePasswordModal()"
+                            class="px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs sm:text-sm font-semibold transition">
+                        🔑 เปลี่ยนรหัสผ่านเจ้าหน้าที่
+                    </button>
+                </div>
+            </div>
+
+            <!-- ตารางรายการยืม-คืนของหน่วยบริการ -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b pb-3">
+                    <h3 class="text-base font-bold text-slate-900">📋 รายการคำขอยืม-คืนอุปกรณ์</h3>
+                    <select x-model="staffTxFilter"
+                            class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs sm:text-sm bg-white">
+                        <option value="ทั้งหมด">ทั้งหมด</option>
+                        <option value="รออนุมัติ">รออนุมัติ</option>
+                        <option value="กำลังยืม">กำลังยืม</option>
+                        <option value="คืนแล้ว">คืนแล้ว</option>
+                        <option value="ไม่อนุมัติ">ไม่อนุมัติ</option>
+                    </select>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                        <thead>
+                            <tr class="border-b bg-slate-50 text-slate-600">
+                                <th class="p-2.5">เลขที่</th>
+                                <th class="p-2.5">ผู้ขอยืม</th>
+                                <th class="p-2.5">รายการอุปกรณ์</th>
+                                <th class="p-2.5">วันที่รับ / คืน</th>
+                                <th class="p-2.5">สถานะ</th>
+                                <th class="p-2.5 text-right">จัดการ</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            <template x-for="tx in filteredStaffTransactions" :key="tx.id">
+                                <tr>
+                                    <td class="p-2.5 font-mono font-semibold" x-text="tx.id"></td>
+                                    <td class="p-2.5">
+                                        <div class="font-semibold text-slate-900" x-text="tx.borrowerName"></div>
+                                        <div class="text-xs text-slate-500" x-text="tx.phone"></div>
+                                    </td>
+                                    <td class="p-2.5">
+                                        <template x-for="(row, rIdx) in getTxItems(tx)" :key="rIdx">
+                                            <div class="text-slate-700" x-text="`${row.equipmentName} (${row.quantity} ชิ้น)`"></div>
+                                        </template>
+                                    </td>
+                                    <td class="p-2.5 text-xs text-slate-600">
+                                        <div>รับ: <span x-text="formatThaiDate(tx.pickupDate)"></span></div>
+                                        <div>คืน: <span x-text="tx.noReturnDate ? 'ไม่มีกำหนดคืน' : formatThaiDate(tx.returnDate)"></span></div>
+                                    </td>
+                                    <td class="p-2.5">
+                                        <span class="px-2 py-0.5 rounded-full text-xs font-semibold"
+                                              :class="{
+                                                'bg-amber-100 text-amber-800': tx.status === 'รออนุมัติ',
+                                                'bg-sky-100 text-sky-800': tx.status === 'กำลังยืม',
+                                                'bg-emerald-100 text-emerald-800': tx.status === 'คืนแล้ว',
+                                                'bg-rose-100 text-rose-800': tx.status === 'ไม่อนุมัติ'
+                                              }"
+                                              x-text="tx.status"></span>
+                                    </td>
+                                    <td class="p-2.5 text-right space-x-1 whitespace-nowrap">
+                                        <template x-if="tx.status === 'รออนุมัติ'">
+                                            <button type="button"
+                                                    @click="approveTransaction(tx.id)"
+                                                    class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
+                                                อนุมัติ
+                                            </button>
+                                        </template>
+                                        <template x-if="tx.status === 'รออนุมัติ'">
+                                            <button type="button"
+                                                    @click="rejectTransaction(tx.id)"
+                                                    class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold">
+                                                ไม่อนุมัติ
+                                            </button>
+                                        </template>
+                                        <template x-if="tx.status === 'กำลังยืม'">
+                                            <button type="button"
+                                                    @click="returnTransaction(tx.id)"
+                                                    class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold">
+                                                รับคืน
+                                            </button>
+                                        </template>
+                                        <button type="button"
+                                                @click="openEditTxModal(tx)"
+                                                class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium">
+                                            แก้ไข
+                                        </button>
+                                        <button type="button"
+                                                @click="printReceipt(tx)"
+                                                class="px-2.5 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-medium">
+                                            พิมพ์
+                                        </button>
+                                        <button type="button"
+                                                @click="deleteHistoryTransaction(tx)"
+                                                class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium">
+                                            ลบ
+                                        </button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- รายการอุปกรณ์ในคลังและรายชื่อเจ้าหน้าที่ -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+                    <h3 class="text-base font-bold text-slate-900 border-b pb-2.5">🧰 อุปกรณ์ในคลังหน่วยบริการ</h3>
+                    <div class="divide-y divide-slate-100">
+                        <template x-for="eq in equipments" :key="eq.id">
+                            <div class="py-3 flex items-center justify-between gap-3">
+                                <div>
+                                    <div class="font-semibold text-sm text-slate-900" x-text="`${eq.name} (${eq.code})`"></div>
+                                    <div class="text-xs text-slate-500" x-text="`${eq.category} • คงเหลือ ${eq.available}/${eq.total} ชิ้น`"></div>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button type="button"
+                                            @click="openEditEquipModal(eq)"
+                                            class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium">
+                                        แก้ไข
+                                    </button>
+                                    <button type="button"
+                                            @click="deleteEquipment(eq.id)"
+                                            class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium">
+                                        ลบ
+                                    </button>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+                    <h3 class="text-base font-bold text-slate-900 border-b pb-2.5">👥 เจ้าหน้าที่ประจำหน่วยบริการ</h3>
+                    <div class="divide-y divide-slate-100">
+                        <template x-for="st in staffs" :key="st.id">
+                            <div class="py-3 flex items-center justify-between gap-3">
+                                <div>
+                                    <div class="font-semibold text-sm text-slate-900" x-text="st.name"></div>
+                                    <div class="text-xs text-slate-500" x-text="st.position"></div>
+                                </div>
+                                <button type="button"
+                                        x-show="staffs.length > 1"
+                                        @click="deleteStaff(st.id)"
+                                        class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium">
+                                    ลบ
+                                </button>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- ================= MODAL 1: ยืมอุปกรณ์ ================= -->
+    <div x-show="showBorrowModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900">📝 แบบฟอร์มขอยืมอุปกรณ์ทางการแพทย์</h3>
+                <button type="button" @click="showBorrowModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <form @submit.prevent="submitBorrowForm()" class="space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อ-นามสกุล ผู้ขอยืม *</label>
+                        <input type="text" x-model="borrowForm.borrowerName" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">เบอร์โทรศัพท์ *</label>
+                        <input type="text" x-model="borrowForm.phone" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อผู้ป่วย</label>
+                        <input type="text" x-model="borrowForm.patientName" class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">ที่อยู่</label>
+                        <input type="text" x-model="borrowForm.address" class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">วันที่มารับอุปกรณ์ *</label>
+                        <input type="date" x-model="borrowForm.pickupDate" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">วันที่กำหนดคืน</label>
+                        <input type="date" x-model="borrowForm.returnDate" :disabled="borrowForm.noReturnDate" class="w-full px-3 py-2 border rounded-lg text-sm disabled:bg-slate-100">
+                        <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 mt-1">
+                            <input type="checkbox" x-model="borrowForm.noReturnDate"> ไม่มีกำหนดคืน
+                        </label>
+                    </div>
+                </div>
+
+                <div class="space-y-2 border-t pt-3">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-semibold text-slate-700">รายการอุปกรณ์ที่ยืม *</span>
+                        <button type="button" @click="addBorrowRow()" class="text-xs font-semibold text-teal-700 hover:underline">+ เพิ่มรายการ</button>
+                    </div>
+                    <template x-for="(row, idx) in borrowForm.items" :key="idx">
+                        <div class="flex gap-2 items-center">
+                            <select x-model="row.equipmentId" @change="clampRowQty(row)" required class="flex-1 px-3 py-2 border rounded-lg text-sm bg-white">
+                                <option value="">-- เลือกอุปกรณ์ --</option>
+                                <template x-for="eq in equipments.filter(e => e.available > 0)" :key="eq.id">
+                                    <option :value="eq.id" x-text="`${eq.name} (ว่าง ${eq.available})`"></option>
+                                </template>
+                            </select>
+                            <input type="number" x-model.number="row.quantity" @input="clampRowQty(row)" min="1" :max="getMaxAvailableForRow(row)" class="w-20 px-2.5 py-2 border rounded-lg text-sm text-center">
+                            <button type="button" x-show="borrowForm.items.length > 1" @click="removeBorrowRow(idx)" class="px-2.5 py-2 text-rose-600 text-xs font-semibold">ลบ</button>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t pt-3">
+                    <div>
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs font-medium text-slate-700">ลายเซ็นผู้ขอยืม</span>
+                            <button type="button" @click="clearSignature('borrowSignatureCanvas')" class="text-xs text-slate-500 hover:text-slate-800">ล้าง</button>
+                        </div>
+                        <canvas id="borrowSignatureCanvas" width="320" height="100" class="w-full h-24 border rounded-lg bg-slate-50 touch-none"></canvas>
+                    </div>
+                    <div>
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs font-medium text-slate-700">ลายเซ็นเจ้าหน้าที่</span>
+                            <button type="button" @click="clearSignature('staffSignatureCanvas')" class="text-xs text-slate-500 hover:text-slate-800">ล้าง</button>
+                        </div>
+                        <canvas id="staffSignatureCanvas" width="320" height="100" class="w-full h-24 border rounded-lg bg-slate-50 touch-none"></canvas>
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showBorrowModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold">ส่งคำขอยืม</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 2: แก้ไขรายการยืม ================= -->
+    <div x-show="showEditTxModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900">✏️ แก้ไขรายการยืม (<span class="font-mono" x-text="editTxForm.id"></span>)</h3>
+                <button type="button" @click="showEditTxModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <form @submit.prevent="saveEditedTransaction()" class="space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อผู้ขอยืม *</label>
+                        <input type="text" x-model="editTxForm.borrowerName" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">เบอร์โทรศัพท์ *</label>
+                        <input type="text" x-model="editTxForm.phone" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">วันที่รับอุปกรณ์ *</label>
+                        <input type="date" x-model="editTxForm.pickupDate" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">วันที่กำหนดคืน</label>
+                        <input type="date" x-model="editTxForm.returnDate" :disabled="editTxForm.noReturnDate" class="w-full px-3 py-2 border rounded-lg text-sm disabled:bg-slate-100">
+                        <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 mt-1">
+                            <input type="checkbox" x-model="editTxForm.noReturnDate"> ไม่มีกำหนดคืน
+                        </label>
+                    </div>
+                </div>
+
+                <div class="space-y-2 border-t pt-3">
+                    <div class="flex justify-between items-center">
+                        <span class="text-xs font-semibold text-slate-700">รายการอุปกรณ์</span>
+                        <button type="button" @click="addEditTxItemRow()" class="text-xs font-semibold text-teal-700 hover:underline">+ เพิ่มรายการ</button>
+                    </div>
+                    <template x-for="(row, idx) in editTxForm.items" :key="idx">
+                        <div class="flex gap-2 items-center">
+                            <select x-model="row.equipmentId" @change="onEditTxEquipmentChange(row)" class="flex-1 px-3 py-2 border rounded-lg text-sm bg-white">
+                                <option value="">-- เลือกอุปกรณ์ --</option>
+                                <template x-for="eq in equipments" :key="eq.id">
+                                    <option :value="eq.id" x-text="eq.name"></option>
+                                </template>
+                            </select>
+                            <button type="button" @click="adjustEditTxQty(row, -1)" class="px-2 py-1.5 border rounded text-xs font-bold">-</button>
+                            <input type="number" x-model.number="row.quantity" @input="clampEditTxRowQty(row)" min="1" class="w-16 px-2 py-1.5 border rounded text-sm text-center">
+                            <button type="button" @click="adjustEditTxQty(row, 1)" class="px-2 py-1.5 border rounded text-xs font-bold">+</button>
+                            <button type="button" @click="removeEditTxItemRow(idx)" class="px-2 py-1.5 text-rose-600 text-xs font-semibold">ลบ</button>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showEditTxModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold">บันทึกการแก้ไข</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 3: เพิ่ม/แก้ไขอุปกรณ์ในคลัง ================= -->
+    <div x-show="showEquipModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900" x-text="editingEquipId ? '✏️ แก้ไขอุปกรณ์ในคลัง' : '➕ เพิ่มอุปกรณ์เข้าคลัง'"></h3>
+                <button type="button" @click="showEquipModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <form @submit.prevent="saveEquipment()" class="space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">รหัสครุภัณฑ์ *</label>
+                        <input type="text" x-model="equipForm.code" required class="w-full px-3 py-2 border rounded-lg text-sm font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">หมวดหมู่ *</label>
+                        <select x-model="equipForm.category" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+                            <template x-for="cat in categories" :key="cat">
+                                <option :value="cat" x-text="cat"></option>
+                            </template>
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">เลือกจากลิสต์อุปกรณ์มาตรฐาน</label>
+                    <select x-model="selectedEquipmentId" @change="onSelectMasterEquipment()" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+                        <option value="">-- พิมพ์ชื่ออุปกรณ์เอง --</option>
+                        <template x-for="m in equipmentMaster" :key="m.id">
+                            <option :value="m.id" x-text="`${m.name} (${m.category})`"></option>
+                        </template>
+                        <option value="__OTHER__">+ อื่นๆ (ระบุชื่อใหม่)</option>
+                    </select>
+                </div>
+
+                <template x-if="selectedEquipmentId === '__OTHER__'">
+                    <div class="p-3 rounded-xl bg-slate-50 border space-y-2">
+                        <label class="block text-xs font-medium text-slate-700">ชื่ออุปกรณ์ใหม่ *</label>
+                        <input type="text" x-model="customEquipmentName" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+                        <label class="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                            <input type="checkbox" x-model="saveCustomToMaster"> บันทึกลงลิสต์อุปกรณ์มาตรฐานด้วย
+                        </label>
+                    </div>
+                </template>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ชื่ออุปกรณ์ *</label>
+                    <input type="text" x-model="equipForm.name" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รายละเอียด</label>
+                    <textarea x-model="equipForm.description" rows="2" class="w-full px-3 py-2 border rounded-lg text-sm"></textarea>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">จำนวนทั้งหมด *</label>
+                        <input type="number" x-model.number="equipForm.total" min="1" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">จำนวนพร้อมใช้งาน *</label>
+                        <input type="number" x-model.number="equipForm.available" min="0" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">ผู้บริจาค</label>
+                        <input type="text" x-model="equipForm.donorName" class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">วันที่รับบริจาค</label>
+                        <input type="date" x-model="equipForm.donationDate" class="w-full px-3 py-2 border rounded-lg text-sm">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รูปภาพอุปกรณ์</label>
+                    <input type="file" accept="image/*" @change="handleEquipImageUpload($event)" class="w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100">
+                    <template x-if="equipForm.image">
+                        <img :src="equipForm.image" alt="ตัวอย่างรูปภาพ" class="mt-2 h-24 rounded-lg object-cover border">
+                    </template>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showEquipModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold">บันทึกข้อมูลอุปกรณ์</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 4: เพิ่มเจ้าหน้าที่ ================= -->
+    <div x-show="showAddStaffModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900">👤 เพิ่มเจ้าหน้าที่ (<span x-text="currentPcu ? currentPcu.name : ''"></span>)</h3>
+                <button type="button" @click="showAddStaffModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <form @submit.prevent="addStaffMember()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อ-นามสกุล เจ้าหน้าที่ *</label>
+                    <input type="text" x-model="newStaff.name" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ตำแหน่ง *</label>
+                    <input type="text" x-model="newStaff.position" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสผ่านเริ่มต้นของเจ้าหน้าที่คนนี้ (ไม่บังคับ)</label>
+                    <input type="password" x-model="newStaff.passcode" minlength="4" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="เว้นว่างเพื่อใช้ค่าเริ่มต้น rph2026">
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showAddStaffModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold">เพิ่มเจ้าหน้าที่</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 4B: เจ้าหน้าที่แก้ไขชื่อและตำแหน่งของตนเอง ================= -->
+    <div x-show="showEditMyProfileModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <div>
+                    <h3 class="text-lg font-bold text-slate-900">✏️ แก้ไขชื่อและตำแหน่งของตนเอง</h3>
+                    <p class="text-xs text-teal-700" x-text="`หน่วยบริการ: ${currentPcu ? currentPcu.name : ''}`"></p>
+                </div>
+                <button type="button" @click="showEditMyProfileModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <form @submit.prevent="saveMyProfile()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อ-นามสกุล ของฉัน *</label>
+                    <input type="text" x-model="myProfileForm.name" required class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ตำแหน่งของฉัน *</label>
+                    <input type="text" x-model="myProfileForm.position" required class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showEditMyProfileModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold">บันทึกข้อมูลของฉัน</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 5: เปลี่ยนรหัสผ่านเจ้าหน้าที่รายบุคคล ================= -->
+    <div x-show="showChangePasswordModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <div>
+                    <h3 class="text-lg font-bold text-slate-900">🔑 เปลี่ยนรหัสผ่านเจ้าหน้าที่รายบุคคล</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">เลือกเจ้าหน้าที่ของ <span class="font-semibold text-teal-700" x-text="currentPcu ? currentPcu.name : ''"></span> เพื่อตั้งรหัสผ่านเฉพาะบุคคล</p>
+                </div>
+                <button type="button" @click="showChangePasswordModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <form @submit.prevent="saveNewPassword()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">เลือกเจ้าหน้าที่รายบุคคล *</label>
+                    <select x-model="targetStaffIdForPassword" required class="w-full px-3 py-2 border rounded-lg text-sm bg-white focus:ring-2 focus:ring-teal-600 focus:outline-none">
+                        <option value="">-- เลือกเจ้าหน้าที่ --</option>
+                        <template x-for="st in staffs" :key="st.id">
+                            <option :value="st.id" x-text="`${st.name} (${st.position})`"></option>
+                        </template>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสผ่านใหม่ของเจ้าหน้าที่คนนี้ *</label>
+                    <input type="password" x-model="newPasswordInput" required minlength="4" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="อย่างน้อย 4 ตัวอักษร">
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showChangePasswordModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-semibold">บันทึกรหัสผ่านรายบุคคล</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 6: เพิ่มสถานีอนามัย / รพ.สต. ใหม่ ================= -->
+    <div x-show="showAddPcuModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900">🏥 เพิ่มสถานีอนามัย / รพ.สต. ใหม่</h3>
+                <button type="button" @click="showAddPcuModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+
+            <form @submit.prevent="saveNewPcu()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อสถานีอนามัย / รพ.สต. *</label>
+                    <input type="text" x-model="newPcuForm.name" required class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="เช่น รพ.สต. บางพระ">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสหน่วยบริการ *</label>
+                    <input type="text" x-model="newPcuForm.code" required class="w-full px-3 py-2 border rounded-lg text-sm font-mono uppercase" placeholder="เช่น PCU-06">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">อำเภอของหน่วยบริการ</label>
+                    <select x-model="newPcuForm.district" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+                        <option value="">ไม่ระบุอำเภอ</option>
+                        <template x-for="dist in districts" :key="dist">
+                            <option :value="dist" x-text="dist"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">เจ้าหน้าที่เริ่มต้น (ไม่บังคับ)</label>
+                    <input type="text" x-model="newPcuForm.staffName" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="เช่น พว.สมใจ รักงาน">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ตำแหน่งเจ้าหน้าที่เริ่มต้น (ไม่บังคับ)</label>
+                    <input type="text" x-model="newPcuForm.position" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="เช่น พยาบาลวิชาชีพปฏิบัติการ">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสผ่านเจ้าหน้าที่ประจำหน่วยบริการนี้ (ไม่บังคับ)</label>
+                    <input type="password" x-model="newPcuForm.passcode" minlength="4" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="เว้นว่างเพื่อใช้ค่าเริ่มต้น rph2026 (อย่างน้อย 4 ตัวอักษร)">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showAddPcuModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">สร้างหน่วยบริการใหม่</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 7: ยืนยันสิทธิ์เจ้าของระบบ ================= -->
+    <div x-show="showOwnerModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900">🛡️ ยืนยันสิทธิ์เจ้าของระบบ</h3>
+                <button type="button" @click="showOwnerModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+
+            <form @submit.prevent="verifyOwnerPasscode()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสผ่านเจ้าของระบบ *</label>
+                    <input type="password" x-model="ownerPassInput" required class="w-full px-3 py-2 border rounded-lg text-sm font-mono" placeholder="กรอกรหัสผ่านเจ้าของระบบ">
+                </div>
+
+                <p x-show="ownerErrorMsg" x-text="ownerErrorMsg" class="text-xs text-rose-600 font-medium bg-rose-50 border border-rose-200 rounded-lg px-3 py-2"></p>
+
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showOwnerModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold">ยืนยันสิทธิ์</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 8: เปลี่ยนรหัสผ่านเจ้าของระบบ ================= -->
+    <div x-show="showChangeOwnerPasswordModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="text-lg font-bold text-slate-900">🛡️ เปลี่ยนรหัสผ่านเจ้าของระบบ</h3>
+                <button type="button" @click="showChangeOwnerPasswordModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+
+            <form @submit.prevent="saveNewOwnerPassword()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสผ่านเจ้าของระบบใหม่ *</label>
+                    <input type="password" x-model="newOwnerPasswordInput" required minlength="4" class="w-full px-3 py-2 border rounded-lg text-sm font-mono" placeholder="อย่างน้อย 4 ตัวอักษร">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ยืนยันรหัสผ่านเจ้าของระบบใหม่ *</label>
+                    <input type="password" x-model="confirmOwnerPasswordInput" required minlength="4" class="w-full px-3 py-2 border rounded-lg text-sm font-mono" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง">
+                </div>
+
+                <p x-show="changeOwnerPassError" x-text="changeOwnerPassError" class="text-xs text-rose-600 font-medium bg-rose-50 border border-rose-200 rounded-lg px-3 py-2"></p>
+
+                <div class="flex flex-wrap justify-between items-center gap-2 pt-3 border-t">
+                    <button type="button"
+                            @click="resetOwnerPasswordToDefault()"
+                            class="px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition">
+                        ♻️ คืนค่าเริ่มต้นและลบคีย์
+                    </button>
+                    <div class="flex gap-2">
+                        <button type="button" @click="showChangeOwnerPasswordModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                        <button type="submit" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold">บันทึกรหัสผ่าน</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL 9: แก้ไขข้อมูล รพ.สต. ================= -->
+    <div x-show="showEditPcuModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 no-print" style="display: none;">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <div>
+                    <h3 class="text-lg font-bold text-slate-900">✏️ แก้ไขข้อมูลสถานีอนามัย / รพ.สต.</h3>
+                    <p class="text-xs text-amber-700 font-medium">✓ ได้รับการอนุมัติและปลดล็อกโดยเจ้าของระบบแล้ว</p>
+                </div>
+                <button type="button" @click="showEditPcuModal = false" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+
+            <form @submit.prevent="saveEditedPcu()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">ชื่อสถานีอนามัย / รพ.สต. *</label>
+                    <input type="text" x-model="editPcuForm.name" required class="w-full px-3 py-2 border rounded-lg text-sm">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">รหัสหน่วยบริการ * (ห้ามซ้ำกับหน่วยบริการอื่น)</label>
+                    <input type="text" x-model="editPcuForm.code" required class="w-full px-3 py-2 border rounded-lg text-sm font-mono uppercase">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">อำเภอ</label>
+                    <select x-model="editPcuForm.district" class="w-full px-3 py-2 border rounded-lg text-sm bg-white">
+                        <option value="">ไม่ระบุอำเภอ</option>
+                        <template x-for="dist in districts" :key="dist">
+                            <option :value="dist" x-text="dist"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t">
+                    <button type="button" @click="showEditPcuModal = false" class="px-4 py-2 rounded-lg border text-sm text-slate-600">ยกเลิก</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold">บันทึกการแก้ไข</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= ส่วนพิมพ์ใบยืม ================= -->
+    <div id="printArea" :class="printingTx ? '' : 'hidden'" x-show="Boolean(printingTx)" style="display: none;">
+        <div class="max-w-3xl mx-auto text-slate-900 space-y-6">
+            <div class="border-b-2 border-slate-800 pb-4 flex justify-between items-start">
+                <div>
+                    <h1 class="text-2xl font-bold">ใบยืม-คืนครุภัณฑ์ทางการแพทย์</h1>
+                    <p class="text-sm text-slate-700 font-semibold" x-text="currentPcu ? currentPcu.name : ''"></p>
+                    <p class="text-xs text-slate-500">ระบบ iBorrowMed-PCU</p>
+                </div>
+                <div class="text-right text-sm">
+                    <div><strong>เลขที่ใบยืม:</strong> <span class="font-mono" x-text="printingTx ? printingTx.id : ''"></span></div>
+                    <div><strong>สถานะ:</strong> <span x-text="printingTx ? printingTx.status : ''"></span></div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 text-sm bg-slate-50 p-4 rounded-lg border">
+                <div><strong>ชื่อผู้ขอยืม:</strong> <span x-text="printingTx ? printingTx.borrowerName : ''"></span></div>
+                <div><strong>เบอร์โทรศัพท์:</strong> <span x-text="printingTx ? printingTx.phone : ''"></span></div>
+                <div><strong>ชื่อผู้ป่วย:</strong> <span x-text="printingTx ? (printingTx.patientName || '-') : '-'"></span></div>
+                <div><strong>ที่อยู่:</strong> <span x-text="printingTx ? (printingTx.address || '-') : '-'"></span></div>
+                <div><strong>วันที่รับอุปกรณ์:</strong> <span x-text="printingTx ? formatThaiDate(printingTx.pickupDate) : '-'"></span></div>
+                <div><strong>วันที่กำหนดคืน:</strong> <span x-text="printingTx ? (printingTx.noReturnDate ? 'ไม่มีกำหนดคืน' : formatThaiDate(printingTx.returnDate)) : '-'"></span></div>
+            </div>
+
+            <table class="w-full border-collapse border border-slate-300 text-sm">
+                <thead>
+                    <tr class="bg-slate-100">
+                        <th class="border border-slate-300 p-2 text-left">ลำดับ</th>
+                        <th class="border border-slate-300 p-2 text-left">รายการอุปกรณ์</th>
+                        <th class="border border-slate-300 p-2 text-center">จำนวน</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="(eq, idx) in (printingTx ? getTxItems(printingTx) : [])" :key="idx">
+                        <tr>
+                            <td class="border border-slate-300 p-2" x-text="idx + 1"></td>
+                            <td class="border border-slate-300 p-2" x-text="eq.equipmentName"></td>
+                            <td class="border border-slate-300 p-2 text-center" x-text="`${eq.quantity} ชิ้น`"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+
+            <div class="grid grid-cols-2 gap-8 pt-8 text-center text-sm">
+                <div class="space-y-2">
+                    <div class="h-16 flex items-center justify-center">
+                        <template x-if="printingTx && printingTx.signature">
+                            <img :src="printingTx.signature" alt="ลายเซ็นผู้ยืม" class="h-14 object-contain">
+                        </template>
+                    </div>
+                    <div class="border-t border-slate-400 pt-1">ลงชื่อ (<span x-text="printingTx ? printingTx.borrowerName : ''"></span>) ผู้ขอยืม</div>
+                </div>
+                <div class="space-y-2">
+                    <div class="h-16 flex items-center justify-center">
+                        <template x-if="printingTx && printingTx.staffSignature">
+                            <img :src="printingTx.staffSignature" alt="ลายเซ็นเจ้าหน้าที่" class="h-14 object-contain">
+                        </template>
+                    </div>
+                    <div class="border-t border-slate-400 pt-1">ลงชื่อ เจ้าหน้าที่ (<span x-text="currentPcu ? currentPcu.name : ''"></span>)</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= Alpine.js ================= -->
+    <script>
+        function medicalApp() {
+            const STORAGE_PREFIX = 'iBorrowMed_PCU_v1_';
+            const CUSTOM_UNIT_DATA_PREFIX = 'iBorrowMed_PCU_CustomUnitData_';
+            const ACTIVE_PCU_KEY = 'iBorrowMed_PCU_ActiveId';
+            const CUSTOM_PCU_KEY = 'iBorrowMed_PCU_CustomList';
+            const CUSTOM_PCU_CODES_KEY = 'iBorrowMed_PCU_CustomCodes';
+            const CUSTOM_STAFF_PASS_KEY = 'iBorrowMed_PCU_CustomStaffPasswords';
+            const DEFAULT_STAFF_PASSCODE = 'rph2026';
+            const OWNER_PASSCODE_KEY = 'iBorrowMed_PCU_OwnerPasscode';
+            const DEFAULT_OWNER_PASSCODE = 'owner2026';
+
+            const EXTRA_KEYS = {
+                DISTRICTS: 'iBorrowMed_PCU_Districts',
+                DISTRICT_MAP: 'iBorrowMed_PCU_DistrictMap',
+                EQUIPMENT_MASTER: 'iBorrowMed_PCU_EquipmentMaster'
+            };
+
+            const defaultCategories = [
+                'เตียงและที่นอน',
+                'รถเข็นและไม้ค้ำ',
+                'เครื่องมือแพทย์',
+                'อื่นๆ'
+            ];
+
+            const REMOVED_PCU_IDS = new Set([
+                'pcu-ban-na-pa',
+                'pcu-nong-mai-daeng'
+            ]);
+
+            const defaultPcuList = [
+                { id: 'pcu-khok-khi-non', code: 'PCU-01', name: 'รพ.สต. โคกขี้หนอน' }
+            ];
+
+            const defaultSeedByPcu = {
+                'pcu-khok-khi-non': {
+                    categories: structuredClone(defaultCategories),
+                    equipments: [
+                        { id: 'kkn-1', code: 'KKN-001', name: 'เตียงผู้ป่วย 3 ไกร์ พร้อมที่นอนลม', category: 'เตียงและที่นอน', description: 'เตียงประจำ รพ.สต. โคกขี้หนอน', total: 4, available: 3, isRegistered: true, donorName: 'คุณสมศรี มีบุญ', donationDate: '2026-08-15', image: '' },
+                        { id: 'kkn-2', code: 'KKN-002', name: 'รถเข็นผู้ป่วย (Wheelchair)', category: 'รถเข็นและไม้ค้ำ', description: 'พับเก็บง่าย น้ำหนักเบา', total: 5, available: 5, isRegistered: true, donorName: 'ชมรมผู้สูงอายุโคกขี้หนอน', donationDate: '2026-09-10', image: '' }
+                    ],
+                    staffs: [
+                        { id: 'st-kkn-1', name: 'พว.นภา เกื้อกูล', position: 'พยาบาลวิชาชีพชำนาญการ', passcode: DEFAULT_STAFF_PASSCODE }
+                    ],
+                    transactions: [
+                        {
+                            id: 'KKN-TX-001',
+                            borrowerName: 'นางสมพร ใจสว่าง',
+                            phone: '082-111-2233',
+                            patientName: 'นายบุญมี ใจสว่าง',
+                            address: '12 ม.3 ต.โคกขี้หนอน',
+                            pickupDate: '2026-11-18',
+                            returnDate: '2026-12-02',
+                            noReturnDate: false,
+                            status: 'กำลังยืม',
+                            signature: '',
+                            staffSignature: '',
+                            items: [{ equipmentId: 'kkn-1', equipmentName: 'เตียงผู้ป่วย 3 ไกร์ พร้อมที่นอนลม', quantity: 1 }]
+                        }
+                    ]
+                }
+            };
+
+            function getStorageKeyForPcu(pcuId) {
+                return `${STORAGE_PREFIX}${pcuId}`;
+            }
+
+            function getCustomUnitDataKeyForPcu(pcuId) {
+                return `${CUSTOM_UNIT_DATA_PREFIX}${pcuId}`;
+            }
+
+            function readCustomUnitData(pcuId) {
+                if (!pcuId) return null;
+                try {
+                    const raw = localStorage.getItem(getCustomUnitDataKeyForPcu(pcuId));
+                    if (!raw) return null;
+                    const parsed = JSON.parse(raw);
+                    return parsed && typeof parsed === 'object' ? parsed : null;
+                } catch (e) {
+                    console.error('Read custom unit data error:', e);
+                    return null;
+                }
+            }
+
+            function writeCustomUnitData(pcuId, payload) {
+                if (!pcuId) return;
+                try {
+                    localStorage.setItem(getCustomUnitDataKeyForPcu(pcuId), JSON.stringify(payload));
+                } catch (e) {
+                    console.error('Write custom unit data error:', e);
+                }
+            }
+
+            function removeCustomUnitData(pcuId) {
+                if (!pcuId) return;
+                try {
+                    localStorage.removeItem(getCustomUnitDataKeyForPcu(pcuId));
+                } catch (e) {
+                    console.error('Remove custom unit data error:', e);
+                }
+            }
+
+            function migratePcuPayload(parsed, seed, fallbackStaffs) {
+                const base = parsed && typeof parsed === 'object' ? parsed : {};
+                return {
+                    schemaVersion: 2,
+                    categories: Array.isArray(base.categories) && base.categories.length
+                        ? base.categories
+                        : structuredClone(seed.categories || defaultCategories),
+                    equipments: Array.isArray(base.equipments)
+                        ? base.equipments
+                        : structuredClone(seed.equipments || []),
+                    staffs: Array.isArray(base.staffs) && base.staffs.length
+                        ? base.staffs
+                        : structuredClone(fallbackStaffs || []),
+                    transactions: Array.isArray(base.transactions)
+                        ? base.transactions
+                        : structuredClone(seed.transactions || [])
+                };
+            }
+
+            function readCustomPcuCodes() {
+                try {
+                    const raw = localStorage.getItem(CUSTOM_PCU_CODES_KEY);
+                    const parsed = raw ? JSON.parse(raw) : {};
+                    return parsed && typeof parsed === 'object' ? parsed : {};
+                } catch (e) {
+                    return {};
+                }
+            }
+
+            function writeCustomPcuCodes(mapObj) {
+                try {
+                    localStorage.setItem(CUSTOM_PCU_CODES_KEY, JSON.stringify(mapObj));
+                } catch (e) {
+                    console.error('Save custom PCU codes error:', e);
+                }
+            }
+
+            function readCustomStaffPasswords() {
+                try {
+                    const raw = localStorage.getItem(CUSTOM_STAFF_PASS_KEY);
+                    const parsed = raw ? JSON.parse(raw) : {};
+                    return parsed && typeof parsed === 'object' ? parsed : {};
+                } catch (e) {
+                    return {};
+                }
+            }
+
+            function writeCustomStaffPasswords(mapObj) {
+                try {
+                    localStorage.setItem(CUSTOM_STAFF_PASS_KEY, JSON.stringify(mapObj));
+                } catch (e) {
+                    console.error('Save custom staff passwords error:', e);
+                }
+            }
+
+            return {
+                fullMonths: [
+                    'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+                    'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+                ],
+                beYearOptions: Array.from({ length: 16 }, (_, idx) => 2560 + idx),
+
+                pcuList: structuredClone(defaultPcuList),
+                selectedPcuId: '',
+
+                ownerSearchQuery: '',
+                ownerSelectedDistrict: 'all',
+
+                categories: structuredClone(defaultCategories),
+                newCategoryName: '',
+                editingCategoryIndex: null,
+                editingCategoryName: '',
+
+                districts: [],
+                districtMap: {},
+                selectedDistrict: '',
+                newDistrictName: '',
+                editingDistrictIndex: null,
+                editingDistrictName: '',
+
+                equipmentMaster: [],
+                selectedEquipmentId: '',
+                customEquipmentName: '',
+                customEquipmentCategory: 'อื่นๆ',
+                saveCustomToMaster: true,
+                newEquipmentName: '',
+                newEquipmentCategory: 'เครื่องมือแพทย์',
+                editingEquipId: null,
+                editingEquipName: '',
+                editingEquipCategory: '',
+
+                currentRole: 'login',
+                isStaffLoggedIn: false,
+                loggedInStaffName: '',
+                staffName: '',
+                password: '',
+                showPassword: false,
+                errorMsg: '',
+
+                ownerPasscode: DEFAULT_OWNER_PASSCODE,
+                isOwnerUnlocked: false,
+                showOwnerModal: false,
+                ownerPassInput: '',
+                ownerErrorMsg: '',
+                pendingOwnerAction: null,
+
+                ownerLoginPassInput: '',
+                ownerLoginErrorMsg: '',
+
+                showChangeOwnerPasswordModal: false,
+                newOwnerPasswordInput: '',
+                confirmOwnerPasswordInput: '',
+                changeOwnerPassError: '',
+
+                notice: { message: '', type: 'info' },
+                searchQuery: '',
+                selectedCategory: 'all',
+                staffTxFilter: 'ทั้งหมด',
+
+                equipments: [],
+                staffs: [],
+                transactions: [],
+
+                showBorrowModal: false,
+                borrowForm: {
+                    borrowerName: '',
+                    phone: '',
+                    patientName: '',
+                    address: '',
+                    pickupDate: '',
+                    returnDate: '',
+                    noReturnDate: false,
+                    items: [{ equipmentId: '', quantity: 1 }]
+                },
+
+                showEditTxModal: false,
+                editTxForm: {
+                    id: '',
+                    status: 'รออนุมัติ',
+                    borrowerName: '',
+                    phone: '',
+                    pickupDate: '',
+                    returnDate: '',
+                    noReturnDate: false,
+                    items: []
+                },
+
+                showEquipModal: false,
+                equipForm: {
+                    code: '',
+                    name: '',
+                    category: 'เตียงและที่นอน',
+                    description: '',
+                    total: 1,
+                    available: 1,
+                    isRegistered: true,
+                    donorName: '',
+                    donationDate: '',
+                    image: ''
+                },
+
+                showAddStaffModal: false,
+                newStaff: { name: '', position: '', passcode: '' },
+
+                showEditMyProfileModal: false,
+                myProfileForm: { staffId: '', name: '', position: '' },
+
+                showChangePasswordModal: false,
+                targetStaffIdForPassword: '',
+                newPasswordInput: '',
+
+                showAddPcuModal: false,
+                newPcuForm: { name: '', code: '', district: '', staffName: '', position: '', passcode: '' },
+
+                showEditPcuModal: false,
+                editPcuForm: { id: '', name: '', code: '', district: '' },
+
+                printingTx: null,
+                activeDrawingCanvasId: '',
+
+                get currentPcu() {
+                    return this.pcuList.find(p => p.id === this.selectedPcuId) || this.pcuList[0];
+                },
+
+                get filteredPcusByDistrict() {
+                    if (!this.selectedDistrict) return [];
+                    if (!this.districts.includes(this.selectedDistrict)) return [];
+                    return this.pcuList.filter(pcu => this.districtMap[pcu.id] === this.selectedDistrict);
+                },
+
+                get filteredOwnerPcus() {
+                    const q = String(this.ownerSearchQuery || '').trim().toLowerCase();
+                    const dist = this.ownerSelectedDistrict || 'all';
+                    return this.getAllPcusOverview().filter(pcu => {
+                        const pcuDistrict = this.districtMap[pcu.id] || '';
+                        const matchDistrict =
+                            dist === 'all' ||
+                            (dist === '__UNASSIGNED__' ? !pcuDistrict : pcuDistrict === dist);
+                        const matchQuery =
+                            !q ||
+                            String(pcu.name || '').toLowerCase().includes(q) ||
+                            String(pcu.code || '').toLowerCase().includes(q) ||
+                            String(pcuDistrict || '').toLowerCase().includes(q);
+                        return matchDistrict && matchQuery;
+                    });
+                },
+
+                get ownerSummaryStats() {
+                    const list = Array.isArray(this.filteredOwnerPcus) ? this.filteredOwnerPcus : [];
+                    return list.reduce((acc, pcu) => {
+                        acc.pcuCount += 1;
+                        acc.equipmentTypes += Number(pcu.equipmentCount) || 0;
+                        acc.availableUnits += Number(pcu.availableEquipUnits) || 0;
+                        acc.totalUnits += Number(pcu.totalEquipUnits) || 0;
+                        acc.activeBorrows += Number(pcu.activeBorrows) || 0;
+                        acc.pendingApprovals += Number(pcu.pendingApprovals) || 0;
+                        acc.totalTransactions += Number(pcu.transactionCount) || 0;
+                        return acc;
+                    }, {
+                        pcuCount: 0,
+                        equipmentTypes: 0,
+                        availableUnits: 0,
+                        totalUnits: 0,
+                        activeBorrows: 0,
+                        pendingApprovals: 0,
+                        totalTransactions: 0
+                    });
+                },
+
+                getPcuDistrict(pcuId) {
+                    return this.districtMap[pcuId] || 'ไม่ระบุอำเภอ';
+                },
+
+                goToLoginScreen() {
+                    this.currentRole = 'login';
+                    this.errorMsg = '';
+                    this.password = '';
+                },
+
+                submitLogin() {
+                    this.errorMsg = '';
+                    if (!this.selectedDistrict) {
+                        this.errorMsg = 'กรุณาเลือกอำเภอ';
+                        return;
+                    }
+                    if (!this.selectedPcuId) {
+                        this.errorMsg = 'กรุณาเลือกสถานีอนามัย / รพ.สต.';
+                        return;
+                    }
+                    if (!this.staffName) {
+                        this.errorMsg = 'กรุณาเลือกรายชื่อเจ้าหน้าที่ของหน่วยบริการนี้';
+                        return;
+                    }
+                    const staffObj = this.staffs.find(st => st.name === this.staffName);
+                    if (!staffObj) {
+                        this.errorMsg = 'ไม่พบข้อมูลเจ้าหน้าที่ในหน่วยบริการที่เลือก';
+                        return;
+                    }
+                    const expectedPass = (staffObj.passcode || DEFAULT_STAFF_PASSCODE).trim();
+                    if ((this.password || '').trim() !== expectedPass) {
+                        this.errorMsg = 'รหัสผ่านเจ้าหน้าที่ไม่ถูกต้อง';
+                        return;
+                    }
+
+                    this.isStaffLoggedIn = true;
+                    this.loggedInStaffName = staffObj.name;
+                    this.password = '';
+                    this.errorMsg = '';
+                    localStorage.setItem(ACTIVE_PCU_KEY, this.selectedPcuId);
+                    this.syncUrlWithPcu(this.selectedPcuId);
+                    this.currentRole = 'staff';
+                    this.showNotice(`เข้าสู่ระบบเรียบร้อยแล้ว • ${staffObj.name} (${this.currentPcu.name})`);
+                },
+
+                logoutStaff() {
+                    this.isStaffLoggedIn = false;
+                    this.loggedInStaffName = '';
+                    this.password = '';
+                    this.errorMsg = '';
+                    this.currentRole = 'login';
+                    this.showNotice('ออกจากระบบเจ้าหน้าที่เรียบร้อยแล้ว');
+                },
+
+                switchToUserView() {
+                    if (!this.selectedPcuId && this.pcuList[0]) {
+                        this.selectedPcuId = this.pcuList[0].id;
+                        this.loadPcuData(this.selectedPcuId);
+                    }
+                    this.currentRole = 'user';
+                },
+
+                addCategory() {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('ต้องเข้าสู่ระบบเจ้าหน้าที่ก่อนจึงจะเพิ่มหมวดหมู่ได้', 'error');
+                        return;
+                    }
+                    const name = (this.newCategoryName || '').trim();
+                    if (!name) {
+                        this.showNotice('กรุณาระบุชื่อหมวดหมู่', 'error');
+                        return;
+                    }
+                    if (this.categories.includes(name)) {
+                        this.showNotice('มีหมวดหมู่นี้อยู่แล้ว', 'error');
+                        return;
+                    }
+                    this.categories.push(name);
+                    this.newCategoryName = '';
+                    this.saveToStorage();
+                    this.showNotice(`เพิ่มหมวดหมู่ "${name}" เรียบร้อยแล้ว`);
+                },
+
+                startEditCategory(idx) {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('ต้องเข้าสู่ระบบเจ้าหน้าที่ก่อนจึงจะแก้ไขหมวดหมู่ได้', 'error');
+                        return;
+                    }
+                    this.editingCategoryIndex = idx;
+                    this.editingCategoryName = this.categories[idx];
+                },
+
+                saveEditCategory(idx) {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('ต้องเข้าสู่ระบบเจ้าหน้าที่ก่อนจึงจะบันทึกการแก้ไขหมวดหมู่ได้', 'error');
+                        return;
+                    }
+                    const newName = (this.editingCategoryName || '').trim();
+                    const oldName = this.categories[idx];
+                    if (!newName) {
+                        this.showNotice('ชื่อหมวดหมู่ห้ามว่าง', 'error');
+                        return;
+                    }
+                    if (newName !== oldName && this.categories.includes(newName)) {
+                        this.showNotice('มีชื่อหมวดหมู่นี้อยู่แล้ว', 'error');
+                        return;
+                    }
+
+                    this.categories[idx] = newName;
+                    this.equipments = this.equipments.map(eq =>
+                        eq.category === oldName ? { ...eq, category: newName } : eq
+                    );
+                    this.equipmentMaster = this.equipmentMaster.map(m =>
+                        m.category === oldName ? { ...m, category: newName } : m
+                    );
+                    this.saveEquipmentMaster();
+
+                    if (this.selectedCategory === oldName) {
+                        this.selectedCategory = newName;
+                    }
+                    if (this.equipForm.category === oldName) {
+                        this.equipForm.category = newName;
+                    }
+                    if (this.newEquipmentCategory === oldName) {
+                        this.newEquipmentCategory = newName;
+                    }
+
+                    this.editingCategoryIndex = null;
+                    this.editingCategoryName = '';
+                    this.saveToStorage();
+                    this.showNotice(`แก้ไขหมวดหมู่เป็น "${newName}" เรียบร้อยแล้ว`);
+                },
+
+                deleteCategory(idx) {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('ต้องเข้าสู่ระบบเจ้าหน้าที่ก่อนจึงจะลบหมวดหมู่ได้', 'error');
+                        return;
+                    }
+                    if (this.categories.length <= 1) {
+                        this.showNotice('ต้องมีหมวดหมู่อย่างน้อย 1 หมวดหมู่ในหน่วยบริการ', 'error');
+                        return;
+                    }
+                    const target = this.categories[idx];
+                    if (!confirm(`ยืนยันการลบหมวดหมู่ "${target}"?`)) return;
+
+                    this.categories.splice(idx, 1);
+                    if (this.selectedCategory === target) {
+                        this.selectedCategory = 'all';
+                    }
+                    if (this.equipForm.category === target) {
+                        this.equipForm.category = this.categories[0];
+                    }
+                    if (this.newEquipmentCategory === target) {
+                        this.newEquipmentCategory = this.categories[0];
+                    }
+                    this.saveToStorage();
+                    this.showNotice(`ลบหมวดหมู่ "${target}" เรียบร้อยแล้ว`);
+                },
+
+                initDistrictAndEquipmentData() {
+                    try {
+                        const savedDistricts = JSON.parse(localStorage.getItem(EXTRA_KEYS.DISTRICTS));
+                        this.districts = Array.isArray(savedDistricts) && savedDistricts.length
+                            ? savedDistricts
+                            : ['อำเภอเมืองชลบุรี', 'อำเภอพานทอง'];
+
+                        const defaultDistrictMap = {
+                            'pcu-khok-khi-non': 'อำเภอพานทอง'
+                        };
+
+                        const rawSavedMap = localStorage.getItem(EXTRA_KEYS.DISTRICT_MAP);
+                        const savedMap = rawSavedMap ? JSON.parse(rawSavedMap) : null;
+
+                        if (savedMap && typeof savedMap === 'object') {
+                            this.districtMap = Object.fromEntries(
+                                Object.entries({
+                                    ...defaultDistrictMap,
+                                    ...savedMap
+                                }).filter(([id]) => !REMOVED_PCU_IDS.has(id))
+                            );
+                        } else {
+                            this.districtMap = defaultDistrictMap;
+                        }
+                        localStorage.setItem(EXTRA_KEYS.DISTRICT_MAP, JSON.stringify(this.districtMap));
+
+                        if (!rawSavedMap) {
+                            localStorage.setItem(EXTRA_KEYS.DISTRICTS, JSON.stringify(this.districts));
+                        }
+
+                        const savedEquip = JSON.parse(localStorage.getItem(EXTRA_KEYS.EQUIPMENT_MASTER));
+                        this.equipmentMaster = Array.isArray(savedEquip) && savedEquip.length
+                            ? savedEquip
+                            : [
+                                { id: 'eq_bed_1', category: 'เตียงและที่นอน', name: 'เตียงผู้ป่วย 3 ไกร์ พร้อมที่นอนลม' },
+                                { id: 'eq_bed_2', category: 'เตียงและที่นอน', name: 'ที่นอนลมป้องกันแผลกดทับ' },
+                                { id: 'eq_wheel_1', category: 'รถเข็นและไม้ค้ำ', name: 'รถเข็นผู้ป่วย (Wheelchair)' },
+                                { id: 'eq_wheel_2', category: 'รถเข็นและไม้ค้ำ', name: 'วอล์กเกอร์ช่วยเดิน' },
+                                { id: 'eq_med_1', category: 'เครื่องมือแพทย์', name: 'เครื่องผลิตออกซิเจน 5 ลิตร' }
+                            ];
+                    } catch (e) {
+                        console.error('Load districts/equipment master error:', e);
+                    }
+                },
+
+                onDistrictChange() {
+                    this.selectedPcuId = '';
+                    this.staffName = '';
+                    this.errorMsg = '';
+                    this.equipments = [];
+                    this.staffs = [];
+                    this.transactions = [];
+                },
+
+                saveDistrictStorage() {
+                    try {
+                        localStorage.setItem(EXTRA_KEYS.DISTRICTS, JSON.stringify(this.districts));
+                        localStorage.setItem(EXTRA_KEYS.DISTRICT_MAP, JSON.stringify(this.districtMap));
+                    } catch (e) {
+                        console.error('Save district storage error:', e);
+                    }
+                },
+
+                addDistrict() {
+                    const name = (this.newDistrictName || '').trim();
+                    if (!name) {
+                        this.showNotice('กรุณาระบุชื่ออำเภอ', 'error');
+                        return;
+                    }
+                    if (this.districts.includes(name)) {
+                        this.showNotice('มีชื่ออำเภอนี้อยู่แล้ว', 'error');
+                        return;
+                    }
+                    this.districts.push(name);
+                    this.newDistrictName = '';
+                    this.saveDistrictStorage();
+                    this.showNotice(`เพิ่ม "${name}" เรียบร้อยแล้ว`);
+                },
+
+                startEditDistrict(idx) {
+                    this.editingDistrictIndex = idx;
+                    this.editingDistrictName = this.districts[idx];
+                },
+
+                saveEditDistrict(idx) {
+                    const newName = (this.editingDistrictName || '').trim();
+                    const oldName = this.districts[idx];
+                    if (!newName) {
+                        this.showNotice('ชื่ออำเภอห้ามว่าง', 'error');
+                        return;
+                    }
+                    if (newName !== oldName && this.districts.includes(newName)) {
+                        this.showNotice('มีชื่ออำเภอนี้อยู่แล้ว', 'error');
+                        return;
+                    }
+                    this.districts[idx] = newName;
+                    Object.keys(this.districtMap).forEach(pcuId => {
+                        if (this.districtMap[pcuId] === oldName) {
+                            this.districtMap[pcuId] = newName;
+                        }
+                    });
+                    if (this.selectedDistrict === oldName) this.selectedDistrict = newName;
+                    if (this.ownerSelectedDistrict === oldName) this.ownerSelectedDistrict = newName;
+                    this.editingDistrictIndex = null;
+                    this.editingDistrictName = '';
+                    this.saveDistrictStorage();
+                    this.showNotice(`แก้ไขชื่ออำเภอเป็น "${newName}" เรียบร้อยแล้ว`);
+                },
+
+                deleteDistrict(idx) {
+                    const target = this.districts[idx];
+                    if (!confirm(`ยืนยันการลบ "${target}"? (รพ.สต. ในอำเภอนี้จะเปลี่ยนเป็นไม่ระบุอำเภอ)`)) return;
+                    this.districts.splice(idx, 1);
+                    Object.keys(this.districtMap).forEach(pcuId => {
+                        if (this.districtMap[pcuId] === target) delete this.districtMap[pcuId];
+                    });
+                    if (this.selectedDistrict === target) this.selectedDistrict = '';
+                    if (this.ownerSelectedDistrict === target) this.ownerSelectedDistrict = 'all';
+                    this.saveDistrictStorage();
+                    this.showNotice(`ลบ "${target}" เรียบร้อยแล้ว`);
+                },
+
+                assignPcuDistrict(pcuId, districtName) {
+                    if (!districtName) {
+                        delete this.districtMap[pcuId];
+                    } else {
+                        this.districtMap[pcuId] = districtName;
+                    }
+                    this.saveDistrictStorage();
+                    this.showNotice('อัปเดตอำเภอของหน่วยบริการเรียบร้อยแล้ว');
+                },
+
+                saveEquipmentMaster() {
+                    try {
+                        localStorage.setItem(EXTRA_KEYS.EQUIPMENT_MASTER, JSON.stringify(this.equipmentMaster));
+                    } catch (e) {
+                        console.error('Save equipment master error:', e);
+                    }
+                },
+
+                onSelectMasterEquipment() {
+                    if (this.selectedEquipmentId === '__OTHER__') {
+                        this.equipForm.name = this.customEquipmentName || '';
+                        this.equipForm.category = this.customEquipmentCategory || this.categories[0] || 'อื่นๆ';
+                        return;
+                    }
+                    const found = this.equipmentMaster.find(i => i.id === this.selectedEquipmentId);
+                    if (found) {
+                        this.equipForm.name = found.name;
+                        this.equipForm.category = found.category || this.equipForm.category;
+                    }
+                },
+
+                getTodayIso() {
+                    return new Date().toISOString().split('T')[0];
+                },
+
+                formatThaiDate(dateStr) {
+                    if (!dateStr) return '-';
+                    const raw = String(dateStr).trim();
+                    const parts = raw.split('-');
+                    if (parts.length !== 3) return raw;
+                    let year = Number(parts[0]);
+                    const month = Number(parts[1]);
+                    const day = Number(parts[2]);
+                    if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) return raw;
+                    if (year < 2400) year += 543;
+                    if (!this.fullMonths[month - 1]) return raw;
+                    return `${day} ${this.fullMonths[month - 1]} ${year}`;
+                },
+
+                isCustomPcu(pcuId) {
+                    return !defaultPcuList.some(d => d.id === pcuId);
+                },
+
+                normalizeStaffList(rawStaffs, fallbackStaffs, pcuId = '') {
+                    const source = Array.isArray(rawStaffs) && rawStaffs.length ? rawStaffs : fallbackStaffs;
+                    const customPassMap = readCustomStaffPasswords();
+                    return source.map(st => {
+                        const byId = st && st.id ? customPassMap[`${pcuId}::${st.id}`] : '';
+                        const byName = st && st.name ? customPassMap[`${pcuId}::name::${st.name}`] : '';
+                        const savedCustom = (typeof byId === 'string' && byId.trim().length >= 4)
+                            ? byId.trim()
+                            : ((typeof byName === 'string' && byName.trim().length >= 4) ? byName.trim() : '');
+                        const basePass = (st && typeof st.passcode === 'string' && st.passcode.trim().length >= 4)
+                            ? st.passcode.trim()
+                            : DEFAULT_STAFF_PASSCODE;
+                        return {
+                            ...st,
+                            passcode: savedCustom || basePass
+                        };
+                    });
+                },
+
+                persistCustomStaffPassword(pcuId, staffObj, nextPass) {
+                    const mapObj = readCustomStaffPasswords();
+                    if (staffObj && staffObj.id) {
+                        mapObj[`${pcuId}::${staffObj.id}`] = nextPass;
+                    }
+                    if (staffObj && staffObj.name) {
+                        mapObj[`${pcuId}::name::${staffObj.name}`] = nextPass;
+                    }
+                    writeCustomStaffPasswords(mapObj);
+                },
+
+                loadOwnerPasscode() {
+                    try {
+                        const saved = localStorage.getItem(OWNER_PASSCODE_KEY);
+                        this.ownerPasscode = (saved && saved.trim().length >= 4)
+                            ? saved.trim()
+                            : DEFAULT_OWNER_PASSCODE;
+                    } catch (e) {
+                        console.error('Load owner passcode error:', e);
+                        this.ownerPasscode = DEFAULT_OWNER_PASSCODE;
+                    }
+                },
+
+                goToOwnerLoginScreen() {
+                    this.currentRole = 'ownerLogin';
+                    this.ownerLoginPassInput = '';
+                    this.ownerLoginErrorMsg = '';
+                },
+
+                submitOwnerLogin() {
+                    if (this.ownerLoginPassInput.trim() === this.ownerPasscode) {
+                        this.isOwnerUnlocked = true;
+                        this.ownerLoginPassInput = '';
+                        this.ownerLoginErrorMsg = '';
+                        this.currentRole = 'ownerPortal';
+                        this.showNotice('เข้าสู่ระบบเจ้าของระบบเรียบร้อยแล้ว — สามารถเข้าถึงและตรวจสอบข้อมูลทุก รพ.สต. ได้');
+                    } else {
+                        this.ownerLoginErrorMsg = 'รหัสผ่านเจ้าของระบบไม่ถูกต้อง';
+                    }
+                },
+
+                openOwnerModal(actionFn = null) {
+                    if (this.isOwnerUnlocked) {
+                        if (typeof actionFn === 'function') actionFn();
+                        return;
+                    }
+                    this.pendingOwnerAction = typeof actionFn === 'function' ? actionFn : null;
+                    this.ownerPassInput = '';
+                    this.ownerErrorMsg = '';
+                    this.showOwnerModal = true;
+                },
+
+                verifyOwnerPasscode() {
+                    if (this.ownerPassInput.trim() === this.ownerPasscode) {
+                        this.isOwnerUnlocked = true;
+                        this.showOwnerModal = false;
+                        this.ownerErrorMsg = '';
+                        this.showNotice('ปลดล็อกโหมดเจ้าของระบบเรียบร้อยแล้ว');
+                        const fn = this.pendingOwnerAction;
+                        this.pendingOwnerAction = null;
+                        if (typeof fn === 'function') fn();
+                    } else {
+                        this.ownerErrorMsg = 'รหัสผ่านเจ้าของระบบไม่ถูกต้อง';
+                    }
+                },
+
+                openChangeOwnerPasswordModal() {
+                    if (!this.isOwnerUnlocked) {
+                        this.openOwnerModal(() => this.openChangeOwnerPasswordModal());
+                        return;
+                    }
+                    this.newOwnerPasswordInput = '';
+                    this.confirmOwnerPasswordInput = '';
+                    this.changeOwnerPassError = '';
+                    this.showChangeOwnerPasswordModal = true;
+                },
+
+                saveNewOwnerPassword() {
+                    if (!this.isOwnerUnlocked) {
+                        this.showNotice('ต้องปลดล็อกสิทธิ์เจ้าของระบบก่อนจึงจะเปลี่ยนรหัสผ่านได้', 'error');
+                        return;
+                    }
+                    const nextPass = this.newOwnerPasswordInput.trim();
+                    const confirmPass = this.confirmOwnerPasswordInput.trim();
+
+                    if (nextPass.length < 4) {
+                        this.changeOwnerPassError = 'รหัสผ่านเจ้าของระบบใหม่ต้องมีอย่างน้อย 4 ตัวอักษร';
+                        return;
+                    }
+                    if (nextPass !== confirmPass) {
+                        this.changeOwnerPassError = 'การยืนยันรหัสผ่านใหม่ไม่ตรงกัน';
+                        return;
+                    }
+
+                    this.ownerPasscode = nextPass;
+                    try {
+                        localStorage.setItem(OWNER_PASSCODE_KEY, nextPass);
+                    } catch (e) {
+                        console.error('Save owner passcode error:', e);
+                    }
+                    this.showChangeOwnerPasswordModal = false;
+                    this.changeOwnerPassError = '';
+                    this.showNotice('เปลี่ยนและบันทึกรหัสผ่านเจ้าของระบบเรียบร้อยแล้ว');
+                },
+
+                resetOwnerPasswordToDefault() {
+                    if (!this.isOwnerUnlocked) {
+                        this.openOwnerModal(() => this.resetOwnerPasswordToDefault());
+                        return;
+                    }
+                    if (!confirm('ยืนยันการคืนค่ารหัสผ่านเจ้าของระบบกลับเป็นค่าเริ่มต้นและลบคีย์ใน localStorage?')) {
+                        return;
+                    }
+                    try {
+                        localStorage.removeItem(OWNER_PASSCODE_KEY);
+                    } catch (e) {
+                        console.error('Remove owner passcode error:', e);
+                    }
+                    this.ownerPasscode = DEFAULT_OWNER_PASSCODE;
+                    this.newOwnerPasswordInput = '';
+                    this.confirmOwnerPasswordInput = '';
+                    this.changeOwnerPassError = '';
+                    this.showChangeOwnerPasswordModal = false;
+                    this.showNotice('คืนค่ารหัสผ่านเจ้าของระบบเป็นค่าเริ่มต้นเรียบร้อยแล้ว');
+                },
+
+                loadCustomPcus() {
+                    try {
+                        for (const removedId of REMOVED_PCU_IDS) {
+                            try {
+                                localStorage.removeItem(getStorageKeyForPcu(removedId));
+                                removeCustomUnitData(removedId);
+                            } catch (e) {
+                                console.error('Cleanup removed PCU storage error:', e);
+                            }
+                        }
+
+                        const codeMap = readCustomPcuCodes();
+                        let codeMapChanged = false;
+                        for (const removedId of REMOVED_PCU_IDS) {
+                            if (Object.prototype.hasOwnProperty.call(codeMap, removedId)) {
+                                delete codeMap[removedId];
+                                codeMapChanged = true;
+                            }
+                        }
+                        if (codeMapChanged) {
+                            writeCustomPcuCodes(codeMap);
+                        }
+
+                        const raw = localStorage.getItem(CUSTOM_PCU_KEY);
+                        const customList = raw ? JSON.parse(raw) : [];
+                        const filteredCustom = Array.isArray(customList)
+                            ? customList.filter(item => item && item.id && !REMOVED_PCU_IDS.has(item.id))
+                            : [];
+                        if (Array.isArray(customList) && filteredCustom.length !== customList.length) {
+                            localStorage.setItem(CUSTOM_PCU_KEY, JSON.stringify(filteredCustom));
+                        }
+
+                        const merged = defaultPcuList.map(d => ({
+                            ...d,
+                            code: (typeof codeMap[d.id] === 'string' && codeMap[d.id].trim()) ? codeMap[d.id].trim().toUpperCase() : d.code
+                        }));
+
+                        for (const item of filteredCustom) {
+                            if (item && item.id && item.name && !merged.some(m => m.id === item.id)) {
+                                const lockedCode = (typeof codeMap[item.id] === 'string' && codeMap[item.id].trim())
+                                    ? codeMap[item.id].trim().toUpperCase()
+                                    : (item.code || 'PCU-NEW');
+                                merged.push({
+                                    id: item.id,
+                                    code: lockedCode,
+                                    name: item.name
+                                });
+                            }
+                        }
+                        this.pcuList = merged;
+
+                        const savedActive = localStorage.getItem(ACTIVE_PCU_KEY);
+                        if (savedActive && REMOVED_PCU_IDS.has(savedActive)) {
+                            localStorage.setItem(ACTIVE_PCU_KEY, defaultPcuList[0].id);
+                        }
+                    } catch (e) {
+                        console.error('Load custom PCUs error:', e);
+                        this.pcuList = structuredClone(defaultPcuList);
+                    }
+                },
+
+                resolvePcuFromParam(rawParam) {
+                    if (!rawParam) return null;
+                    const key = String(rawParam).trim().toLowerCase();
+                    return this.pcuList.find(p =>
+                        p.id.toLowerCase() === key ||
+                        p.code.toLowerCase() === key ||
+                        p.id.replace(/^pcu-/, '').toLowerCase() === key
+                    ) || null;
+                },
+
+                syncUrlWithPcu(pcuId) {
+                    try {
+                        const url = new URL(window.location.href);
+                        if (pcuId) {
+                            url.searchParams.set('pcu', pcuId);
+                        } else {
+                            url.searchParams.delete('pcu');
+                        }
+                        window.history.replaceState({}, '', url.toString());
+                    } catch (e) {
+                        console.error('Update URL failed:', e);
+                    }
+                },
+
+                initApp() {
+                    this.loadOwnerPasscode();
+                    this.loadCustomPcus();
+                    this.initDistrictAndEquipmentData();
+
+                    const params = new URLSearchParams(window.location.search);
+                    const paramPcu = this.resolvePcuFromParam(params.get('pcu'));
+                    const savedActive = localStorage.getItem(ACTIVE_PCU_KEY);
+                    const validSavedActive = savedActive && !REMOVED_PCU_IDS.has(savedActive) && this.pcuList.some(p => p.id === savedActive)
+                        ? savedActive
+                        : '';
+
+                    if (paramPcu) {
+                        this.selectedPcuId = paramPcu.id;
+                        this.selectedDistrict = this.districtMap[paramPcu.id] ? this.districtMap[paramPcu.id] : '';
+                        localStorage.setItem(ACTIVE_PCU_KEY, this.selectedPcuId);
+                        this.currentRole = 'user';
+                        this.loadPcuData(this.selectedPcuId);
+                        this.syncUrlWithPcu(this.selectedPcuId);
+                        return;
+                    }
+
+                    if (validSavedActive) {
+                        this.selectedPcuId = validSavedActive;
+                        this.selectedDistrict = this.districtMap[validSavedActive] ? this.districtMap[validSavedActive] : '';
+                        this.loadPcuData(this.selectedPcuId);
+                        this.syncUrlWithPcu(this.selectedPcuId);
+                    } else {
+                        this.selectedDistrict = '';
+                        this.selectedPcuId = '';
+                    }
+                },
+
+                onChangePcu() {
+                    if (this.isStaffLoggedIn) return;
+                    if (!this.selectedPcuId) {
+                        this.staffName = '';
+                        this.equipments = [];
+                        this.staffs = [];
+                        this.transactions = [];
+                        this.categories = structuredClone(defaultCategories);
+                        return;
+                    }
+                    localStorage.setItem(ACTIVE_PCU_KEY, this.selectedPcuId);
+                    this.syncUrlWithPcu(this.selectedPcuId);
+                    this.staffName = '';
+                    this.errorMsg = '';
+                    this.searchQuery = '';
+                    this.selectedCategory = 'all';
+                    this.staffTxFilter = 'ทั้งหมด';
+                    this.editingCategoryIndex = null;
+                    this.loadPcuData(this.selectedPcuId);
+                    this.showNotice(`เปลี่ยนหน่วยบริการเป็น ${this.currentPcu.name} แล้ว`);
+                },
+
+                loadPcuData(pcuId) {
+                    if (!pcuId) return;
+                    const seed = defaultSeedByPcu[pcuId] || {
+                        categories: structuredClone(defaultCategories),
+                        equipments: [],
+                        staffs: [{ id: 'st-default', name: 'เจ้าหน้าที่ประจำหน่วย', position: 'เจ้าหน้าที่สาธารณสุข', passcode: DEFAULT_STAFF_PASSCODE }],
+                        transactions: []
+                    };
+                    const fallbackStaffs = this.normalizeStaffList(seed.staffs, [{ id: 'st-default', name: 'เจ้าหน้าที่ประจำหน่วย', position: 'เจ้าหน้าที่สาธารณสุข', passcode: DEFAULT_STAFF_PASSCODE }], pcuId);
+                    try {
+                        const customUnit = readCustomUnitData(pcuId);
+                        const raw = customUnit ? JSON.stringify(customUnit) : localStorage.getItem(getStorageKeyForPcu(pcuId));
+                        if (raw) {
+                            const parsed = JSON.parse(raw);
+                            const migrated = migratePcuPayload(parsed, seed, fallbackStaffs);
+                            this.categories = migrated.categories;
+                            this.equipments = migrated.equipments;
+                            this.staffs = this.normalizeStaffList(migrated.staffs, fallbackStaffs, pcuId);
+                            this.transactions = migrated.transactions;
+                            if (!customUnit) {
+                                writeCustomUnitData(pcuId, migrated);
+                            }
+                            return;
+                        }
+                    } catch (e) {
+                        console.error('Load PCU error:', e);
+                    }
+                    this.categories = structuredClone(seed.categories || defaultCategories);
+                    this.equipments = structuredClone(seed.equipments);
+                    this.staffs = structuredClone(fallbackStaffs);
+                    this.transactions = structuredClone(seed.transactions);
+                    this.saveToStorage();
+                },
+
+                saveToStorage() {
+                    if (!this.selectedPcuId) return;
+                    try {
+                        const payload = {
+                            schemaVersion: 2,
+                            categories: this.categories,
+                            equipments: this.equipments,
+                            staffs: this.staffs,
+                            transactions: this.transactions
+                        };
+                        localStorage.setItem(ACTIVE_PCU_KEY, this.selectedPcuId);
+                        localStorage.setItem(getStorageKeyForPcu(this.selectedPcuId), JSON.stringify(payload));
+                        writeCustomUnitData(this.selectedPcuId, payload);
+                    } catch (e) {
+                        console.error('Save PCU error:', e);
+                    }
+                },
+
+                showNotice(message, type = 'info') {
+                    this.notice = { message, type };
+                    setTimeout(() => {
+                        if (this.notice.message === message) this.notice.message = '';
+                    }, 4000);
+                },
+
+                getAllPcusOverview() {
+                    const nameCounts = new Map();
+                    const codeCounts = new Map();
+                    for (const p of this.pcuList) {
+                        const nKey = String(p.name || '').trim().toLowerCase();
+                        const cKey = String(p.code || '').trim().toLowerCase();
+                        if (nKey) nameCounts.set(nKey, (nameCounts.get(nKey) || 0) + 1);
+                        if (cKey) codeCounts.set(cKey, (codeCounts.get(cKey) || 0) + 1);
+                    }
+
+                    return this.pcuList.map((pcu, index) => {
+                        const seed = defaultSeedByPcu[pcu.id] || {
+                            equipments: [],
+                            staffs: [],
+                            transactions: []
+                        };
+                        let data = seed;
+                        try {
+                            const customUnit = readCustomUnitData(pcu.id);
+                            const raw = customUnit ? JSON.stringify(customUnit) : localStorage.getItem(getStorageKeyForPcu(pcu.id));
+                            if (raw) {
+                                const parsed = JSON.parse(raw);
+                                data = {
+                                    equipments: Array.isArray(parsed.equipments) ? parsed.equipments : [],
+                                    staffs: Array.isArray(parsed.staffs) ? parsed.staffs : [],
+                                    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
+                                };
+                            }
+                        } catch (e) {
+                            console.error('Read PCU overview error:', e);
+                        }
+                        const totalEquipUnits = data.equipments.reduce((sum, e) => sum + (Number(e.total) || 0), 0);
+                        const availableEquipUnits = data.equipments.reduce((sum, e) => sum + (Number(e.available) || 0), 0);
+                        const activeBorrows = data.transactions.filter(t => t.status === 'กำลังยืม').length;
+                        const pendingApprovals = data.transactions.filter(t => t.status === 'รออนุมัติ').length;
+                        const isCustom = this.isCustomPcu(pcu.id);
+                        const nKey = String(pcu.name || '').trim().toLowerCase();
+                        const cKey = String(pcu.code || '').trim().toLowerCase();
+                        const isDuplicate = (nKey && nameCounts.get(nKey) > 1) || (cKey && codeCounts.get(cKey) > 1);
+                        const canDelete = this.pcuList.length > 1;
+
+                        return {
+                            ...pcu,
+                            _index: index,
+                            isCustom,
+                            isDuplicate,
+                            canDelete,
+                            equipmentCount: data.equipments.length,
+                            totalEquipUnits,
+                            availableEquipUnits,
+                            staffCount: data.staffs.length,
+                            transactionCount: data.transactions.length,
+                            activeBorrows,
+                            pendingApprovals,
+                            equipments: data.equipments,
+                            staffs: data.staffs,
+                            transactions: data.transactions
+                        };
+                    });
+                },
+
+                ownerSelectAndManagePcu(pcuId, targetView = 'staff') {
+                    if (!this.isOwnerUnlocked) {
+                        this.openOwnerModal(() => this.ownerSelectAndManagePcu(pcuId, targetView));
+                        return;
+                    }
+                    const resolvedId = pcuId || this.pcuList[0]?.id || '';
+                    this.selectedPcuId = resolvedId;
+                    localStorage.setItem(ACTIVE_PCU_KEY, resolvedId);
+                    this.syncUrlWithPcu(resolvedId);
+                    this.loadPcuData(resolvedId);
+                    this.currentRole = targetView;
+                    this.showNotice(`เจ้าของระบบเข้าถึงข้อมูลของ ${this.currentPcu.name} แล้ว`);
+                },
+
+                openEditPcuModal(pcu) {
+                    if (!this.isOwnerUnlocked) {
+                        this.openOwnerModal(() => this.openEditPcuModal(pcu));
+                        return;
+                    }
+                    this.editPcuForm = {
+                        id: pcu.id,
+                        name: pcu.name,
+                        code: pcu.code,
+                        district: this.districtMap[pcu.id] || ''
+                    };
+                    this.showEditPcuModal = true;
+                },
+
+                saveEditedPcu() {
+                    if (!this.isOwnerUnlocked) {
+                        this.showNotice('ต้องให้เจ้าของระบบอนุมัติและปลดล็อกก่อนจึงจะแก้ไขข้อมูล รพ.สต. ได้', 'error');
+                        return;
+                    }
+                    const name = (this.editPcuForm.name || '').trim();
+                    const code = (this.editPcuForm.code || '').trim().toUpperCase();
+                    if (!name || !code) {
+                        this.showNotice('กรุณากรอกชื่อ รพ.สต. และรหัสหน่วยบริการให้ครบถ้วน', 'error');
+                        return;
+                    }
+                    const idx = this.pcuList.findIndex(p => p.id === this.editPcuForm.id);
+                    if (idx === -1) {
+                        this.showNotice('ไม่พบข้อมูลหน่วยบริการที่ต้องการแก้ไข', 'error');
+                        return;
+                    }
+
+                    const isDuplicateCode = this.pcuList.some(
+                        (p, i) => i !== idx && String(p.code || '').trim().toUpperCase() === code
+                    );
+                    if (isDuplicateCode) {
+                        this.showNotice(`รหัสหน่วยบริการ "${code}" ซ้ำกับหน่วยบริการอื่นในระบบ`, 'error');
+                        return;
+                    }
+
+                    this.pcuList[idx] = {
+                        ...this.pcuList[idx],
+                        name,
+                        code
+                    };
+
+                    if (this.editPcuForm.district && this.districts.includes(this.editPcuForm.district)) {
+                        this.districtMap[this.editPcuForm.id] = this.editPcuForm.district;
+                    } else {
+                        delete this.districtMap[this.editPcuForm.id];
+                    }
+                    this.saveDistrictStorage();
+
+                    const codeMap = readCustomPcuCodes();
+                    codeMap[this.editPcuForm.id] = code;
+                    writeCustomPcuCodes(codeMap);
+
+                    const customOnly = this.pcuList.filter(p => !defaultPcuList.some(d => d.id === p.id));
+                    localStorage.setItem(CUSTOM_PCU_KEY, JSON.stringify(customOnly));
+
+                    this.showEditPcuModal = false;
+                    this.showNotice(`เจ้าของระบบอนุมัติและบันทึกการแก้ไขข้อมูล "${name}" (${code}) เรียบร้อยแล้ว`);
+                },
+
+                openAddPcuModal() {
+                    if (!this.isOwnerUnlocked) {
+                        this.openOwnerModal(() => this.openAddPcuModal());
+                        return;
+                    }
+                    const nextNum = String(this.pcuList.length + 1).padStart(2, '0');
+                    this.newPcuForm = {
+                        name: '',
+                        code: `PCU-${nextNum}`,
+                        district: this.districts[0] || '',
+                        staffName: '',
+                        position: '',
+                        passcode: ''
+                    };
+                    this.showAddPcuModal = true;
+                },
+
+                saveNewPcu() {
+                    if (!this.isOwnerUnlocked) {
+                        this.showNotice('ต้องให้เจ้าของระบบอนุมัติก่อนจึงจะเพิ่ม รพ.สต. ใหม่ได้', 'error');
+                        return;
+                    }
+                    const name = (this.newPcuForm.name || '').trim();
+                    const code = (this.newPcuForm.code || '').trim().toUpperCase();
+                    const initialStaff = (this.newPcuForm.staffName || '').trim() || 'เจ้าหน้าที่ประจำหน่วย';
+                    const initialPosition = (this.newPcuForm.position || '').trim() || 'เจ้าหน้าที่สาธารณสุข';
+                    const rawPass = (this.newPcuForm.passcode || '').trim();
+
+                    if (!name || !code) {
+                        this.showNotice('กรุณากรอกชื่อ รพ.สต. และรหัสหน่วยบริการให้ครบถ้วน', 'error');
+                        return;
+                    }
+                    if (rawPass && rawPass.length < 4) {
+                        this.showNotice('รหัสผ่านเจ้าหน้าที่ประจำหน่วยบริการต้องมีอย่างน้อย 4 ตัวอักษร', 'error');
+                        return;
+                    }
+
+                    const isDuplicateCode = this.pcuList.some(
+                        p => String(p.code || '').trim().toUpperCase() === code
+                    );
+                    if (isDuplicateCode) {
+                        this.showNotice(`รหัสหน่วยบริการ "${code}" มีอยู่แล้วในระบบ`, 'error');
+                        return;
+                    }
+
+                    const effectivePass = rawPass || DEFAULT_STAFF_PASSCODE;
+
+                    const slug = name
+                        .toLowerCase()
+                        .replace(/^รพ\.สต\.?\s*/i, '')
+                        .replace(/[^a-z0-9ก-ฮ]+/g, '-')
+                        .replace(/^-+|-+$/g, '');
+                    const id = `pcu-${slug || 'unit'}-${Date.now().toString().slice(-4)}`;
+
+                    this.pcuList.push({ id, code, name });
+                    if (this.newPcuForm.district) {
+                        this.districtMap[id] = this.newPcuForm.district;
+                        this.saveDistrictStorage();
+                    }
+
+                    const codeMap = readCustomPcuCodes();
+                    codeMap[id] = code;
+                    writeCustomPcuCodes(codeMap);
+
+                    const customOnly = this.pcuList.filter(p => !defaultPcuList.some(d => d.id === p.id));
+                    localStorage.setItem(CUSTOM_PCU_KEY, JSON.stringify(customOnly));
+
+                    const createdStaff = {
+                        id: `${id}-st-1`,
+                        name: initialStaff,
+                        position: initialPosition,
+                        passcode: effectivePass
+                    };
+                    this.persistCustomStaffPassword(id, createdStaff, effectivePass);
+
+                    const pcuStorageKey = getStorageKeyForPcu(id);
+                    const initialData = {
+                        schemaVersion: 2,
+                        categories: structuredClone(defaultCategories),
+                        equipments: [],
+                        staffs: [createdStaff],
+                        transactions: []
+                    };
+                    if (!localStorage.getItem(pcuStorageKey)) {
+                        localStorage.setItem(pcuStorageKey, JSON.stringify(initialData));
+                    }
+                    if (!readCustomUnitData(id)) {
+                        writeCustomUnitData(id, initialData);
+                    }
+
+                    this.showAddPcuModal = false;
+                    this.selectedPcuId = id;
+                    localStorage.setItem(ACTIVE_PCU_KEY, id);
+                    this.syncUrlWithPcu(id);
+                    this.loadPcuData(id);
+                    this.showNotice(`เพิ่ม "${name}" (${code}) เรียบร้อยแล้ว ข้อมูลหน่วยบริการเดิมยังคงอยู่ครบถ้วน`);
+                },
+
+                deleteCurrentCustomPcu(targetIdParam = null) {
+                    if (!this.isOwnerUnlocked) {
+                        this.openOwnerModal(() => this.deleteCurrentCustomPcu(targetIdParam));
+                        return;
+                    }
+
+                    if (!Array.isArray(this.pcuList) || this.pcuList.length <= 1) {
+                        this.showNotice('ไม่สามารถลบหน่วยบริการได้ เนื่องจากต้องมีสถานีอนามัย / รพ.สต. เหลืออยู่ในระบบอย่างน้อย 1 แห่ง', 'error');
+                        return;
+                    }
+
+                    const lookupId = targetIdParam || this.selectedPcuId;
+                    const removeIndex = this.pcuList.findIndex(p => p.id === lookupId);
+
+                    if (removeIndex === -1) {
+                        this.showNotice('ไม่พบหน่วยบริการที่ต้องการลบในรายการปัจจุบัน', 'error');
+                        return;
+                    }
+
+                    const targetPcu = this.pcuList[removeIndex];
+                    const targetId = targetPcu.id;
+
+                    if (!confirm(`เจ้าของระบบยืนยันการลบหน่วยบริการ "${targetPcu.name}" (${targetPcu.code})?\nข้อมูลคลังและประวัติการยืมของหน่วยบริการนี้จะถูกลบออกทั้งหมด`)) {
+                        this.showNotice(`ยกเลิกการลบหน่วยบริการ "${targetPcu.name}" แล้ว`);
+                        return;
+                    }
+
+                    try {
+                        const remainingList = this.pcuList.filter(p => p.id !== targetId);
+                        if (remainingList.length === 0) {
+                            this.showNotice('ไม่สามารถลบหน่วยบริการสุดท้ายออกจากระบบได้', 'error');
+                            return;
+                        }
+
+                        try {
+                            localStorage.removeItem(getStorageKeyForPcu(targetId));
+                            removeCustomUnitData(targetId);
+                        } catch (e) {
+                            console.error('Remove PCU data storage error:', e);
+                        }
+
+                        const codeMap = readCustomPcuCodes();
+                        if (Object.prototype.hasOwnProperty.call(codeMap, targetId)) {
+                            delete codeMap[targetId];
+                            writeCustomPcuCodes(codeMap);
+                        }
+
+                        if (this.districtMap && Object.prototype.hasOwnProperty.call(this.districtMap, targetId)) {
+                            delete this.districtMap[targetId];
+                            this.saveDistrictStorage();
+                        }
+
+                        this.pcuList = remainingList;
+                        const updatedCustom = this.pcuList.filter(p => !defaultPcuList.some(d => d.id === p.id));
+                        localStorage.setItem(CUSTOM_PCU_KEY, JSON.stringify(updatedCustom));
+
+                        if (!this.pcuList.some(p => p.id === this.selectedPcuId) || this.selectedPcuId === targetId) {
+                            const fallbackPcu = this.pcuList[0];
+                            this.selectedPcuId = fallbackPcu.id;
+                            localStorage.setItem(ACTIVE_PCU_KEY, fallbackPcu.id);
+                            this.syncUrlWithPcu(fallbackPcu.id);
+                            this.loadPcuData(fallbackPcu.id);
+                        } else {
+                            this.saveToStorage();
+                        }
+
+                        this.showNotice(`ลบหน่วยบริการ "${targetPcu.name}" (${targetPcu.code}) เรียบร้อยแล้ว`);
+                    } catch (err) {
+                        console.error('Delete PCU error:', err);
+                        this.showNotice(`เกิดข้อผิดพลาดระหว่างลบหน่วยบริการ "${targetPcu.name}" กรุณาลองใหม่อีกครั้ง`, 'error');
+                    }
+                },
+
+                enterCitizenMode() {
+                    if (!this.selectedPcuId || !this.pcuList.some(p => p.id === this.selectedPcuId)) {
+                        this.selectedPcuId = this.pcuList[0].id;
+                        this.selectedDistrict = this.districtMap[this.selectedPcuId] && this.districts.includes(this.districtMap[this.selectedPcuId])
+                            ? this.districtMap[this.selectedPcuId]
+                            : '';
+                        this.loadPcuData(this.selectedPcuId);
+                        this.syncUrlWithPcu(this.selectedPcuId);
+                    }
+                    this.currentRole = 'user';
+                    this.errorMsg = '';
+                },
+
+                logoutAnySession() {
+                    this.isStaffLoggedIn = false;
+                    this.isOwnerUnlocked = false;
+                    this.pendingOwnerAction = null;
+                    this.loggedInStaffName = '';
+                    this.password = '';
+                    this.ownerLoginPassInput = '';
+                    this.currentRole = 'login';
+                    this.showNotice('Log Out ออกจากระบบเรียบร้อยแล้ว');
+                },
+
+                get filteredEquipments() {
+                    return this.equipments.filter(item => {
+                        const matchCat = this.selectedCategory === 'all' || item.category === this.selectedCategory;
+                        const q = this.searchQuery.trim().toLowerCase();
+                        const matchSearch = !q ||
+                            item.name.toLowerCase().includes(q) ||
+                            item.code.toLowerCase().includes(q) ||
+                            (item.description && item.description.toLowerCase().includes(q)) ||
+                            (item.donorName && item.donorName.toLowerCase().includes(q));
+                        return matchCat && matchSearch;
+                    });
+                },
+
+                get filteredStaffTransactions() {
+                    if (this.staffTxFilter === 'ทั้งหมด') return this.transactions;
+                    return this.transactions.filter(tx => tx.status === this.staffTxFilter);
+                },
+
+                getTxItems(tx) {
+                    if (Array.isArray(tx.items) && tx.items.length > 0) return tx.items;
+                    if (tx.equipmentName) return [{ equipmentName: tx.equipmentName, quantity: tx.quantity || 1 }];
+                    return [];
+                },
+
+                openBorrowModal(presetItem) {
+                    const today = this.getTodayIso();
+                    const nextWeek = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+                    this.borrowForm = {
+                        borrowerName: '',
+                        phone: '',
+                        patientName: '',
+                        address: '',
+                        pickupDate: today,
+                        returnDate: nextWeek,
+                        noReturnDate: false,
+                        items: [{ equipmentId: presetItem && presetItem.available > 0 ? presetItem.id : '', quantity: 1 }]
+                    };
+                    this.showBorrowModal = true;
+                    this.$nextTick(() => {
+                        this.initSignatureCanvas('borrowSignatureCanvas');
+                        this.initSignatureCanvas('staffSignatureCanvas');
+                    });
+                },
+
+                addBorrowRow() {
+                    this.borrowForm.items.push({ equipmentId: '', quantity: 1 });
+                },
+
+                removeBorrowRow(idx) {
+                    if (this.borrowForm.items.length > 1) this.borrowForm.items.splice(idx, 1);
+                },
+
+                getMaxAvailableForRow(row) {
+                    const eq = this.equipments.find(e => e.id === row.equipmentId);
+                    return eq ? Math.max(1, eq.available) : 1;
+                },
+
+                clampRowQty(row) {
+                    const max = this.getMaxAvailableForRow(row);
+                    if (!row.quantity || row.quantity < 1) row.quantity = 1;
+                    if (row.quantity > max) row.quantity = max;
+                },
+
+                initSignatureCanvas(canvasId) {
+                    const canvas = document.getElementById(canvasId);
+                    if (!canvas) return;
+                    const ctx = canvas.getContext('2d');
+                    ctx.lineWidth = 2.5;
+                    ctx.lineCap = 'round';
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                    const getPos = (e) => {
+                        const rect = canvas.getBoundingClientRect();
+                        const scaleX = canvas.width / rect.width;
+                        const scaleY = canvas.height / rect.height;
+                        const clientX = e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
+                        const clientY = e.touches && e.touches.length ? e.touches[0].clientY : e.clientY;
+                        return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+                    };
+
+                    canvas.onpointerdown = (e) => {
+                        this.activeDrawingCanvasId = canvasId;
+                        const pos = getPos(e);
+                        ctx.beginPath();
+                        ctx.moveTo(pos.x, pos.y);
+                    };
+                    canvas.onpointermove = (e) => {
+                        if (this.activeDrawingCanvasId !== canvasId) return;
+                        const pos = getPos(e);
+                        ctx.lineTo(pos.x, pos.y);
+                        ctx.stroke();
+                    };
+                    canvas.onpointerup = () => {
+                        if (this.activeDrawingCanvasId === canvasId) this.activeDrawingCanvasId = '';
+                    };
+                    canvas.onpointerleave = () => {
+                        if (this.activeDrawingCanvasId === canvasId) this.activeDrawingCanvasId = '';
+                    };
+                },
+
+                clearSignature(canvasId) {
+                    const canvas = document.getElementById(canvasId);
+                    if (!canvas) return;
+                    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+                },
+
+                getSignatureDataUrl(canvasId) {
+                    const canvas = document.getElementById(canvasId);
+                    if (!canvas) return '';
+                    const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+                    const hasDrawn = pixels.some((val, idx) => idx % 4 === 3 && val > 0);
+                    return hasDrawn ? canvas.toDataURL('image/png') : '';
+                },
+
+                submitBorrowForm() {
+                    if (!this.borrowForm.noReturnDate && this.borrowForm.returnDate < this.borrowForm.pickupDate) {
+                        this.showNotice('วันที่กำหนดคืนต้องไม่ก่อนวันที่มารับอุปกรณ์', 'error');
+                        return;
+                    }
+                    const validItems = [];
+                    for (const row of this.borrowForm.items) {
+                        const eq = this.equipments.find(e => e.id === row.equipmentId);
+                        if (!eq) {
+                            this.showNotice('กรุณาเลือกอุปกรณ์ให้ครบทุกรายการ', 'error');
+                            return;
+                        }
+                        const qty = Number(row.quantity) || 1;
+                        if (qty <= 0 || qty > eq.available) {
+                            this.showNotice(`จำนวน "${eq.name}" เกินจำนวนที่ว่างอยู่ (${eq.available} เครื่อง)`, 'error');
+                            return;
+                        }
+                        validItems.push({ equipmentId: eq.id, equipmentName: eq.name, quantity: qty });
+                    }
+
+                    const newTx = {
+                        id: `${this.currentPcu.code}-${String(Date.now()).slice(-5)}`,
+                        borrowerName: this.borrowForm.borrowerName.trim(),
+                        phone: this.borrowForm.phone.trim(),
+                        patientName: this.borrowForm.patientName.trim(),
+                        address: this.borrowForm.address.trim(),
+                        pickupDate: this.borrowForm.pickupDate,
+                        returnDate: this.borrowForm.noReturnDate ? '' : this.borrowForm.returnDate,
+                        noReturnDate: Boolean(this.borrowForm.noReturnDate),
+                        status: 'รออนุมัติ',
+                        signature: this.getSignatureDataUrl('borrowSignatureCanvas'),
+                        staffSignature: this.getSignatureDataUrl('staffSignatureCanvas'),
+                        items: validItems
+                    };
+
+                    this.transactions.unshift(newTx);
+                    this.saveToStorage();
+                    this.showBorrowModal = false;
+                    this.showNotice(`ส่งคำขอยืมให้ ${this.currentPcu.name} เรียบร้อยแล้ว (${newTx.id})`);
+                },
+
+                resolveEquipmentForRow(row) {
+                    if (!row) return null;
+                    return this.equipments.find(e =>
+                        (row.equipmentId && e.id === row.equipmentId) ||
+                        (row.equipmentName && e.name === row.equipmentName)
+                    ) || null;
+                },
+
+                getMaxAllowedForEditRow(equipmentId) {
+                    const eq = this.equipments.find(e => e.id === equipmentId);
+                    if (!eq) return 0;
+                    const baseAvail = Number(eq.available) || 0;
+                    if (this.editTxForm.status !== 'กำลังยืม') {
+                        return Math.max(baseAvail, Number(eq.total) || 0);
+                    }
+                    const originalTx = this.transactions.find(t => t.id === this.editTxForm.id);
+                    const originalRows = originalTx ? this.getTxItems(originalTx) : [];
+                    const origQtyForEq = originalRows
+                        .filter(r => {
+                            const matched = this.resolveEquipmentForRow(r);
+                            return matched && matched.id === eq.id;
+                        })
+                        .reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
+                    return Math.min(Number(eq.total) || baseAvail + origQtyForEq, baseAvail + origQtyForEq);
+                },
+
+                onEditTxEquipmentChange(row) {
+                    const eq = this.equipments.find(e => e.id === row.equipmentId);
+                    row.equipmentName = eq ? eq.name : '';
+                    this.clampEditTxRowQty(row);
+                },
+
+                adjustEditTxQty(row, delta) {
+                    const current = Number(row.quantity) || 1;
+                    const max = Math.max(1, this.getMaxAllowedForEditRow(row.equipmentId));
+                    row.quantity = Math.min(max, Math.max(1, current + delta));
+                },
+
+                clampEditTxRowQty(row) {
+                    const max = Math.max(1, this.getMaxAllowedForEditRow(row.equipmentId));
+                    const qty = Number(row.quantity) || 1;
+                    row.quantity = Math.min(max, Math.max(1, qty));
+                },
+
+                addEditTxItemRow() {
+                    const candidate = this.equipments.find(eq =>
+                        this.getMaxAllowedForEditRow(eq.id) > 0 &&
+                        !this.editTxForm.items.some(r => r.equipmentId === eq.id)
+                    ) || this.equipments.find(eq => this.getMaxAllowedForEditRow(eq.id) > 0);
+
+                    this.editTxForm.items.push({
+                        equipmentId: candidate ? candidate.id : '',
+                        equipmentName: candidate ? candidate.name : '',
+                        quantity: 1
+                    });
+                },
+
+                removeEditTxItemRow(idx) {
+                    if (this.editTxForm.items.length <= 1) {
+                        this.showNotice('ต้องมีรายการอุปกรณ์ที่ยืมอย่างน้อย 1 รายการ', 'error');
+                        return;
+                    }
+                    this.editTxForm.items.splice(idx, 1);
+                },
+
+                openEditTxModal(tx) {
+                    const normalizedItems = this.getTxItems(tx).map(r => {
+                        const matched = this.resolveEquipmentForRow(r);
+                        return {
+                            equipmentId: matched ? matched.id : (r.equipmentId || ''),
+                            equipmentName: matched ? matched.name : (r.equipmentName || ''),
+                            quantity: Math.max(1, Number(r.quantity) || 1)
+                        };
+                    });
+
+                    this.editTxForm = {
+                        id: tx.id,
+                        status: tx.status,
+                        borrowerName: tx.borrowerName,
+                        phone: tx.phone,
+                        pickupDate: tx.pickupDate,
+                        returnDate: tx.noReturnDate ? '' : tx.returnDate,
+                        noReturnDate: Boolean(tx.noReturnDate),
+                        items: normalizedItems.length > 0 ? normalizedItems : [{ equipmentId: '', equipmentName: '', quantity: 1 }]
+                    };
+                    this.showEditTxModal = true;
+                },
+
+                saveEditedTransaction() {
+                    const idx = this.transactions.findIndex(t => t.id === this.editTxForm.id);
+                    if (idx === -1) return;
+                    if (!this.editTxForm.noReturnDate && this.editTxForm.returnDate < this.editTxForm.pickupDate) {
+                        this.showNotice('วันที่กำหนดคืนต้องไม่ก่อนวันที่มารับอุปกรณ์', 'error');
+                        return;
+                    }
+
+                    if (!Array.isArray(this.editTxForm.items) || this.editTxForm.items.length === 0) {
+                        this.showNotice('กรุณาเพิ่มรายการอุปกรณ์ที่ยืมอย่างน้อย 1 รายการ', 'error');
+                        return;
+                    }
+
+                    const nextItems = [];
+                    for (const row of this.editTxForm.items) {
+                        const eq = this.resolveEquipmentForRow(row);
+                        if (!eq) {
+                            this.showNotice('กรุณาเลือกอุปกรณ์ให้ครบทุกรายการ', 'error');
+                            return;
+                        }
+                        const qty = Number(row.quantity) || 1;
+                        if (qty < 1) {
+                            this.showNotice(`จำนวนอุปกรณ์ "${eq.name}" ต้องอย่างน้อย 1 ชิ้น`, 'error');
+                            return;
+                        }
+                        nextItems.push({
+                            equipmentId: eq.id,
+                            equipmentName: eq.name,
+                            quantity: qty
+                        });
+                    }
+
+                    const currentTx = this.transactions[idx];
+                    if (currentTx.status === 'กำลังยืม') {
+                        const prevItems = this.getTxItems(currentTx);
+                        const prevMap = new Map();
+                        for (const r of prevItems) {
+                            const eq = this.resolveEquipmentForRow(r);
+                            if (eq) {
+                                prevMap.set(eq.id, (prevMap.get(eq.id) || 0) + (Number(r.quantity) || 1));
+                            }
+                        }
+
+                        const nextMap = new Map();
+                        for (const r of nextItems) {
+                            nextMap.set(r.equipmentId, (nextMap.get(r.equipmentId) || 0) + r.quantity);
+                        }
+
+                        const allIds = new Set([...prevMap.keys(), ...nextMap.keys()]);
+                        for (const eqId of allIds) {
+                            const eq = this.equipments.find(e => e.id === eqId);
+                            if (!eq) continue;
+                            const oldQty = prevMap.get(eqId) || 0;
+                            const newQty = nextMap.get(eqId) || 0;
+                            const diff = newQty - oldQty;
+                            if (diff > 0 && (Number(eq.available) || 0) < diff) {
+                                this.showNotice(`ยอดคงเหลือ "${eq.name}" ใน ${this.currentPcu.name} ไม่เพียงพอ (ว่าง ${eq.available} ชิ้น)`, 'error');
+                                return;
+                            }
+                        }
+
+                        for (const eqId of allIds) {
+                            const eq = this.equipments.find(e => e.id === eqId);
+                            if (!eq) continue;
+                            const oldQty = prevMap.get(eqId) || 0;
+                            const newQty = nextMap.get(eqId) || 0;
+                            const diff = newQty - oldQty;
+                            const maxTotal = Number(eq.total) || ((Number(eq.available) || 0) + oldQty);
+                            eq.available = Math.min(maxTotal, Math.max(0, (Number(eq.available) || 0) - diff));
+                        }
+                    }
+
+                    this.transactions[idx] = {
+                        ...currentTx,
+                        borrowerName: this.editTxForm.borrowerName.trim(),
+                        phone: this.editTxForm.phone.trim(),
+                        pickupDate: this.editTxForm.pickupDate,
+                        returnDate: this.editTxForm.noReturnDate ? '' : this.editTxForm.returnDate,
+                        noReturnDate: Boolean(this.editTxForm.noReturnDate),
+                        items: nextItems
+                    };
+                    this.saveToStorage();
+                    this.showEditTxModal = false;
+                    this.showNotice(`บันทึกการแก้ไขคำขอยืมและรายการอุปกรณ์ของ ${this.currentPcu.name} เรียบร้อยแล้ว`);
+                },
+
+                deleteHistoryTransaction(tx) {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('ต้องเข้าสู่ระบบเจ้าหน้าที่หรือเจ้าของระบบก่อนจึงจะลบประวัติการยืมได้', 'error');
+                        return;
+                    }
+                    if (!tx || !tx.id) return;
+
+                    const restoringStock = tx.status === 'กำลังยืม';
+                    const confirmText = restoringStock
+                        ? `ยืนยันการลบประวัติการยืมของ "${tx.borrowerName}" (${tx.id})?\nรายการนี้กำลังยืมอยู่ ระบบจะคืนจำนวนอุปกรณ์กลับเข้าคลังของ ${this.currentPcu.name} ให้ด้วย`
+                        : `ยืนยันการลบประวัติการยืมของ "${tx.borrowerName}" (${tx.id})?`;
+
+                    if (!confirm(confirmText)) return;
+
+                    if (restoringStock) {
+                        const items = this.getTxItems(tx);
+                        for (const row of items) {
+                            const eq = this.equipments.find(e => e.id === row.equipmentId || e.name === row.equipmentName);
+                            if (eq) {
+                                eq.available = Math.min(eq.total, eq.available + (Number(row.quantity) || 1));
+                            }
+                        }
+                    }
+
+                    this.transactions = this.transactions.filter(t => t.id !== tx.id);
+                    this.saveToStorage();
+                    this.showNotice(
+                        restoringStock
+                            ? `ลบประวัติของ "${tx.borrowerName}" และคืนยอดอุปกรณ์เข้าคลัง ${this.currentPcu.name} แล้ว`
+                            : `ลบประวัติการยืมของ "${tx.borrowerName}" เรียบร้อยแล้ว`
+                    );
+                },
+
+                approveTransaction(txId) {
+                    const tx = this.transactions.find(t => t.id === txId);
+                    if (!tx || tx.status !== 'รออนุมัติ') return;
+                    const items = this.getTxItems(tx);
+                    for (const row of items) {
+                        const eq = this.equipments.find(e => e.id === row.equipmentId || e.name === row.equipmentName);
+                        if (!eq || eq.available < row.quantity) {
+                            this.showNotice(`ยอดคงเหลือ "${row.equipmentName}" ใน ${this.currentPcu.name} ไม่เพียงพอ`, 'error');
+                            return;
+                        }
+                    }
+                    for (const row of items) {
+                        const eq = this.equipments.find(e => e.id === row.equipmentId || e.name === row.equipmentName);
+                        if (eq) eq.available = Math.max(0, eq.available - row.quantity);
+                    }
+                    tx.status = 'กำลังยืม';
+                    this.saveToStorage();
+                    this.showNotice(`อนุมัติ ${tx.id} และตัดยอดของ ${this.currentPcu.name} แล้ว`);
+                },
+
+                rejectTransaction(txId) {
+                    const tx = this.transactions.find(t => t.id === txId);
+                    if (!tx || tx.status !== 'รออนุมัติ') return;
+                    tx.status = 'ไม่อนุมัติ';
+                    this.saveToStorage();
+                    this.showNotice(`บันทึกสถานะ "ไม่อนุมัติ" สำหรับ ${tx.id}`);
+                },
+
+                returnTransaction(txId) {
+                    const tx = this.transactions.find(t => t.id === txId);
+                    if (!tx || tx.status !== 'กำลังยืม') return;
+                    const items = this.getTxItems(tx);
+                    for (const row of items) {
+                        const eq = this.equipments.find(e => e.id === row.equipmentId || e.name === row.equipmentName);
+                        if (eq) eq.available = Math.min(eq.total, eq.available + row.quantity);
+                    }
+                    tx.status = 'คืนแล้ว';
+                    this.saveToStorage();
+                    this.showNotice(`รับคืนอุปกรณ์ ${tx.id} เข้าคลัง ${this.currentPcu.name} เรียบร้อยแล้ว`);
+                },
+
+                openAddEquipModal() {
+                    this.editingEquipId = null;
+                    this.selectedEquipmentId = '';
+                    this.customEquipmentName = '';
+                    this.customEquipmentCategory = this.categories[0] || 'อื่นๆ';
+                    this.saveCustomToMaster = true;
+                    const nextNum = String(this.equipments.length + 1).padStart(3, '0');
+                    const prefix = this.currentPcu.code.split('-')[1] || 'PCU';
+                    this.equipForm = {
+                        code: `${prefix}-${nextNum}`,
+                        name: '',
+                        category: this.categories[0] || 'เตียงและที่นอน',
+                        description: '',
+                        total: 1,
+                        available: 1,
+                        isRegistered: true,
+                        donorName: '',
+                        donationDate: '',
+                        image: ''
+                    };
+                    this.showEquipModal = true;
+                },
+
+                openEditEquipModal(item) {
+                    this.editingEquipId = item.id;
+                    const matchedMaster = this.equipmentMaster.find(m => m.name === item.name);
+                    this.selectedEquipmentId = matchedMaster ? matchedMaster.id : '';
+                    this.customEquipmentName = '';
+                    this.customEquipmentCategory = item.category || this.categories[0] || 'อื่นๆ';
+                    this.saveCustomToMaster = true;
+                    this.equipForm = {
+                        code: item.code || '',
+                        name: item.name || '',
+                        category: item.category || this.categories[0] || 'เตียงและที่นอน',
+                        description: item.description || '',
+                        total: item.total ?? 1,
+                        available: item.available ?? 1,
+                        isRegistered: Boolean(item.isRegistered),
+                        donorName: item.donorName || '',
+                        donationDate: item.donationDate || '',
+                        image: item.image || ''
+                    };
+                    this.showEquipModal = true;
+                },
+
+                handleEquipImageUpload(e) {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => { this.equipForm.image = reader.result; };
+                    reader.readAsDataURL(file);
+                },
+
+                saveEquipment() {
+                    let finalName = (this.equipForm.name || '').trim();
+                    let finalCategory = this.equipForm.category || this.categories[0] || 'เตียงและที่นอน';
+
+                    if (this.selectedEquipmentId === '__OTHER__') {
+                        const customName = (this.customEquipmentName || finalName).trim();
+                        if (!customName) {
+                            this.showNotice('กรุณาระบุชื่ออุปกรณ์นอกเหนือจากลิสต์', 'error');
+                            return;
+                        }
+                        finalName = customName;
+                        finalCategory = this.customEquipmentCategory || finalCategory;
+                        if (this.saveCustomToMaster && !this.equipmentMaster.some(i => i.name === finalName)) {
+                            this.equipmentMaster.push({
+                                id: 'eq_' + Date.now(),
+                                category: finalCategory,
+                                name: finalName
+                            });
+                            this.saveEquipmentMaster();
+                        }
+                    }
+
+                    if (!finalName) {
+                        this.showNotice('กรุณาระบุชื่ออุปกรณ์', 'error');
+                        return;
+                    }
+
+                    if (finalCategory && !this.categories.includes(finalCategory)) {
+                        this.categories.push(finalCategory);
+                    }
+
+                    const total = Math.max(1, Number(this.equipForm.total) || 1);
+                    const available = Math.min(total, Math.max(0, Number(this.equipForm.available) || 0));
+                    const cleanPayload = {
+                        code: (this.equipForm.code || '').trim(),
+                        name: finalName,
+                        category: finalCategory,
+                        description: (this.equipForm.description || '').trim(),
+                        total,
+                        available,
+                        isRegistered: Boolean(this.equipForm.isRegistered),
+                        donorName: (this.equipForm.donorName || '').trim(),
+                        donationDate: this.equipForm.donationDate || '',
+                        image: this.equipForm.image || ''
+                    };
+
+                    if (this.editingEquipId) {
+                        const idx = this.equipments.findIndex(e => e.id === this.editingEquipId);
+                        if (idx !== -1) {
+                            this.equipments[idx] = { ...cleanPayload, id: this.editingEquipId };
+                        }
+                        this.showNotice(`แก้ไขอุปกรณ์ใน ${this.currentPcu.name} แล้ว`);
+                    } else {
+                        this.equipments.push({ ...cleanPayload, id: `${this.selectedPcuId}-eq-${Date.now()}` });
+                        this.showNotice(`เพิ่มอุปกรณ์ใหม่เข้า ${this.currentPcu.name} แล้ว`);
+                    }
+                    this.saveToStorage();
+                    this.showEquipModal = false;
+                },
+
+                deleteEquipment(id) {
+                    if (!confirm('ยืนยันการลบอุปกรณ์นี้ออกจากคลัง?')) return;
+                    this.equipments = this.equipments.filter(e => e.id !== id);
+                    this.saveToStorage();
+                    this.showNotice('ลบอุปกรณ์เรียบร้อยแล้ว');
+                },
+
+                addStaffMember() {
+                    if (!this.newStaff.name.trim() || !this.newStaff.position.trim()) return;
+                    const rawPass = (this.newStaff.passcode || '').trim();
+                    if (rawPass && rawPass.length < 4) {
+                        this.showNotice('รหัสผ่านเริ่มต้นของเจ้าหน้าที่ต้องมีอย่างน้อย 4 ตัวอักษร', 'error');
+                        return;
+                    }
+                    const effectivePass = rawPass || DEFAULT_STAFF_PASSCODE;
+                    const createdStaff = {
+                        id: `${this.selectedPcuId}-st-${Date.now()}`,
+                        name: this.newStaff.name.trim(),
+                        position: this.newStaff.position.trim(),
+                        passcode: effectivePass
+                    };
+                    this.staffs.push(createdStaff);
+                    if (rawPass) {
+                        this.persistCustomStaffPassword(this.selectedPcuId, createdStaff, effectivePass);
+                    }
+                    this.saveToStorage();
+                    this.newStaff = { name: '', position: '', passcode: '' };
+                    this.showAddStaffModal = false;
+                    this.showNotice(`เพิ่มเจ้าหน้าที่ให้ ${this.currentPcu.name} แล้ว`);
+                },
+
+                openEditMyProfileModal() {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('กรุณาเข้าสู่ระบบเจ้าหน้าที่ก่อนแก้ไขชื่อและตำแหน่งของตนเอง', 'error');
+                        return;
+                    }
+                    const targetStaff =
+                        this.staffs.find(st => st.name === this.loggedInStaffName) ||
+                        this.staffs[0];
+                    if (!targetStaff) {
+                        this.showNotice('ไม่พบข้อมูลเจ้าหน้าที่ในหน่วยบริการนี้', 'error');
+                        return;
+                    }
+                    this.myProfileForm = {
+                        staffId: targetStaff.id,
+                        name: targetStaff.name || '',
+                        position: targetStaff.position || ''
+                    };
+                    this.showEditMyProfileModal = true;
+                },
+
+                saveMyProfile() {
+                    const newName = (this.myProfileForm.name || '').trim();
+                    const newPosition = (this.myProfileForm.position || '').trim();
+                    if (!newName || !newPosition) {
+                        this.showNotice('กรุณากรอกชื่อและตำแหน่งให้ครบถ้วน', 'error');
+                        return;
+                    }
+                    const idx = this.staffs.findIndex(st => st.id === this.myProfileForm.staffId);
+                    if (idx === -1) {
+                        this.showNotice('ไม่พบรายชื่อเจ้าหน้าที่ที่ต้องการแก้ไข', 'error');
+                        return;
+                    }
+                    const oldStaff = this.staffs[idx];
+                    const oldName = oldStaff.name;
+                    const currentPass = (oldStaff.passcode || DEFAULT_STAFF_PASSCODE).trim();
+
+                    const updatedStaff = {
+                        ...oldStaff,
+                        name: newName,
+                        position: newPosition,
+                        passcode: currentPass
+                    };
+                    this.staffs[idx] = updatedStaff;
+
+                    const passMap = readCustomStaffPasswords();
+                    if (oldName && oldName !== newName) {
+                        delete passMap[`${this.selectedPcuId}::name::${oldName}`];
+                        writeCustomStaffPasswords(passMap);
+                    }
+                    this.persistCustomStaffPassword(this.selectedPcuId, updatedStaff, currentPass);
+
+                    if (this.loggedInStaffName === oldName) {
+                        this.loggedInStaffName = newName;
+                        this.staffName = newName;
+                    }
+                    this.saveToStorage();
+                    this.showEditMyProfileModal = false;
+                    this.showNotice('บันทึกการแก้ไขชื่อและตำแหน่งของตนเองเรียบร้อยแล้ว');
+                },
+
+                deleteStaff(id) {
+                    if (!this.isStaffLoggedIn && !this.isOwnerUnlocked) {
+                        this.showNotice('ต้องเข้าสู่ระบบเจ้าหน้าที่หรือเจ้าของระบบก่อนจึงจะลบรายชื่อเจ้าหน้าที่ได้', 'error');
+                        return;
+                    }
+                    if (!Array.isArray(this.staffs) || this.staffs.length <= 1) {
+                        this.showNotice('ต้องมีรายชื่อเจ้าหน้าที่ในหน่วยบริการอย่างน้อย 1 คน ไม่สามารถลบคนสุดท้ายได้', 'error');
+                        return;
+                    }
+                    const targetStaff = this.staffs.find(s => s.id === id);
+                    if (!targetStaff) {
+                        this.showNotice('ไม่พบรายชื่อเจ้าหน้าที่ที่ต้องการลบ', 'error');
+                        return;
+                    }
+                    if (!confirm(`ยืนยันการลบรายชื่อเจ้าหน้าที่ "${targetStaff.name}" (${targetStaff.position})?`)) return;
+
+                    this.staffs = this.staffs.filter(s => s.id !== id);
+
+                    const passMap = readCustomStaffPasswords();
+                    let passChanged = false;
+                    const idKey = `${this.selectedPcuId}::${targetStaff.id}`;
+                    const nameKey = `${this.selectedPcuId}::name::${targetStaff.name}`;
+                    if (Object.prototype.hasOwnProperty.call(passMap, idKey)) {
+                        delete passMap[idKey];
+                        passChanged = true;
+                    }
+                    if (Object.prototype.hasOwnProperty.call(passMap, nameKey)) {
+                        delete passMap[nameKey];
+                        passChanged = true;
+                    }
+                    if (passChanged) {
+                        writeCustomStaffPasswords(passMap);
+                    }
+
+                    if (this.staffName === targetStaff.name && !this.staffs.some(s => s.name === targetStaff.name)) {
+                        this.staffName = '';
+                        this.password = '';
+                    }
+
+                    this.saveToStorage();
+                    this.showNotice(`ลบรายชื่อเจ้าหน้าที่ "${targetStaff.name}" เรียบร้อยแล้ว`);
+                },
+
+                openChangePasswordModal() {
+                    const currentMatch = this.staffs.find(st => st.name === this.loggedInStaffName);
+                    this.targetStaffIdForPassword = currentMatch ? currentMatch.id : (this.staffs[0]?.id || '');
+                    this.newPasswordInput = '';
+                    this.showChangePasswordModal = true;
+                },
+
+                saveNewPassword() {
+                    const nextPass = this.newPasswordInput.trim();
+                    if (nextPass.length < 4) return;
+                    const idx = this.staffs.findIndex(st => st.id === this.targetStaffIdForPassword);
+                    if (idx === -1) {
+                        this.showNotice('กรุณาเลือกเจ้าหน้าที่ที่ต้องการเปลี่ยนรหัสผ่าน', 'error');
+                        return;
+                    }
+                    this.staffs[idx] = {
+                        ...this.staffs[idx],
+                        passcode: nextPass
+                    };
+                    this.persistCustomStaffPassword(this.selectedPcuId, this.staffs[idx], nextPass);
+                    this.saveToStorage();
+                    this.showChangePasswordModal = false;
+                    this.showNotice(`เปลี่ยนรหัสผ่านรายบุคคลของ ${this.staffs[idx].name} เรียบร้อยแล้ว`);
+                },
+
+                printReceipt(tx) {
+                    this.printingTx = tx;
+                    this.$nextTick(() => { window.print(); });
+                }
+            };
+        }
+    </script>
+</body>
+</html>
